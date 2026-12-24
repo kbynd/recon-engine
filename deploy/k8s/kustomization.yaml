@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: recon-prod
+resources:
+  - namespace-and-config.yaml
+  - tigerbeetle-ha-statefulset.yaml
+  - recon-engine-deployment.yaml

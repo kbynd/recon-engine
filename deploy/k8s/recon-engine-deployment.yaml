@@ -1,0 +1,148 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: recon-engine
+  namespace: recon-prod
+  labels:
+    app: recon-engine
+spec:
+  type: ClusterIP
+  selector:
+    app: recon-engine
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: recon-engine-pdb
+  namespace: recon-prod
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: recon-engine
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recon-engine
+  namespace: recon-prod
+  labels:
+    app: recon-engine
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: recon-engine
+  template:
+    metadata:
+      labels:
+        app: recon-engine
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: recon-engine
+      containers:
+        - name: recon-engine
+          image: ghcr.io/your-org/recon-engine:v1.0.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen=0.0.0.0:8080
+            - --tb-addr=$(TB_ADDR)
+            - --db=$(DATABASE_URL)
+            - --nats=$(NATS_URL)
+            - --admin-key=$(RECON_ADMIN_KEY)
+            - --tb-batch=true
+            - --tb-batch-max=$(TB_BATCH_MAX)
+            - --tb-batch-window=$(TB_BATCH_WINDOW)
+            - --db-max-conns=$(DB_MAX_CONNS)
+            - --sched-poll=$(SCHED_POLL)
+            - --sweep-poll=$(SWEEP_POLL)
+            - --log-format=$(LOG_FORMAT)
+          envFrom:
+            - configMapRef:
+                name: recon-engine-config
+            - secretRef:
+                name: recon-engine-secrets
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: recon-engine-hpa
+  namespace: recon-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: recon-engine
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+# Optional: requires Prometheus Operator CRD (monitoring.coreos.com/v1).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: recon-engine
+  namespace: recon-prod
+  labels:
+    app: recon-engine
+spec:
+  selector:
+    matchLabels:
+      app: recon-engine
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

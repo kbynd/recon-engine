@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: recon-prod
+  labels:
+    app.kubernetes.io/part-of: recon-platform
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recon-engine-config
+  namespace: recon-prod
+data:
+  TB_ADDR: "tigerbeetle-0.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-1.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-2.tigerbeetle-headless.recon-prod.svc.cluster.local:3000"
+  NATS_URL: "nats://nats.recon-prod.svc.cluster.local:4222"
+  TB_BATCH_MAX: "4096"
+  TB_BATCH_WINDOW: "1ms"
+  DB_MAX_CONNS: "32"
+  SCHED_POLL: "5s"
+  SWEEP_POLL: "15s"
+  LOG_FORMAT: "json"
+---
+# TEMPLATE ONLY — replace with ExternalSecrets / SealedSecrets / Vault Injector in production!
+apiVersion: v1
+kind: Secret
+metadata:
+  name: recon-engine-secrets
+  namespace: recon-prod
+type: Opaque
+stringData:
+  DATABASE_URL: "postgres://recon:CHANGE_ME@postgres-ha.recon-prod.svc.cluster.local:5432/recon?sslmode=require"
+  RECON_ADMIN_KEY: "CHANGE_ME_STRONG_32BYTE_HEX_ADMIN_TOKEN"

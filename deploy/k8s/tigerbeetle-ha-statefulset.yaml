@@ -1,0 +1,131 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: tigerbeetle-headless
+  namespace: recon-prod
+  labels:
+    app: tigerbeetle
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: tigerbeetle
+  ports:
+    - name: tb
+      port: 3000
+      targetPort: 3000
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: tigerbeetle-pdb
+  namespace: recon-prod
+spec:
+  # 3-replica VSR cluster requires quorum >= 2 replicas at all times.
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: tigerbeetle
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tigerbeetle
+  namespace: recon-prod
+spec:
+  serviceName: tigerbeetle-headless
+  replicas: 3
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app: tigerbeetle
+  template:
+    metadata:
+      labels:
+        app: tigerbeetle
+    spec:
+      terminationGracePeriodSeconds: 30
+      # Spread 3 TigerBeetle replicas across distinct availability zones & nodes.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: tigerbeetle
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: tigerbeetle
+              topologyKey: kubernetes.io/hostname
+      initContainers:
+        - name: format-datafile
+          image: ghcr.io/tigerbeetle/tigerbeetle:0.16.78
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              ORDINAL="${POD_NAME##*-}"
+              DATAFILE="/var/lib/tigerbeetle/0_${ORDINAL}.tigerbeetle"
+              if [ ! -f "$DATAFILE" ]; then
+                echo "Formatting TigerBeetle replica ${ORDINAL} at ${DATAFILE}..."
+                /tigerbeetle format --cluster=0 --replica="${ORDINAL}" --replica-count=3 "$DATAFILE"
+              else
+                echo "Reusing existing TigerBeetle datafile at ${DATAFILE}"
+              fi
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          volumeMounts:
+            - name: tb-data
+              mountPath: /var/lib/tigerbeetle
+      containers:
+        - name: tigerbeetle
+          image: ghcr.io/tigerbeetle/tigerbeetle:0.16.78
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              ORDINAL="${POD_NAME##*-}"
+              DATAFILE="/var/lib/tigerbeetle/0_${ORDINAL}.tigerbeetle"
+              exec /tigerbeetle start \
+                --addresses="tigerbeetle-0.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-1.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-2.tigerbeetle-headless.recon-prod.svc.cluster.local:3000" \
+                --cache-grid=2GiB \
+                "$DATAFILE"
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: tb
+              containerPort: 3000
+          resources:
+            requests:
+              cpu: "2"
+              memory: "4Gi"
+            limits:
+              cpu: "4"
+              memory: "6Gi"
+          securityContext:
+            # TigerBeetle uses io_uring & direct I/O; keep capabilities minimal.
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: tb-data
+              mountPath: /var/lib/tigerbeetle
+  volumeClaimTemplates:
+    - metadata:
+        name: tb-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # Use dedicated low-latency NVMe / gp3 / pd-ssd StorageClass supporting O_DIRECT.
+        storageClassName: fast-nvme
+        resources:
+          requests:
+            storage: 100Gi

@@ -1,0 +1,103 @@
+name: CI, Tenant CUE Packs & Breaking-Diff Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  go-tests-and-builds:
+    name: Go Race Tests & Builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: Run Core Engine race tests
+        working-directory: src
+        run: go test -race -count=1 ./pkg/... ./cmd/recon-ctl
+
+      - name: Build recon-ctl and recon-engine binaries
+        working-directory: src
+        run: |
+          go build -o /tmp/recon-ctl ./cmd/recon-ctl
+          go build -o /tmp/recon-engine ./cmd/recon-engine
+
+      - name: Run Travel Adapter race tests
+        working-directory: adapters/travel
+        run: go test -race -count=1 ./...
+
+      - name: Run B2B Marketplace example tests
+        working-directory: examples/travel-marketplace
+        run: go test -race -count=1 ./...
+
+  cue-packs-and-breaking-diff:
+    name: Validate CUE Packs, Migration Dry-Run & Breaking-Diff Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: Build recon-ctl
+        working-directory: src
+        run: go build -o /tmp/recon-ctl ./cmd/recon-ctl
+
+      - name: Validate & test every domain CUE pack under configs/
+        run: |
+          for dir in configs/*/; do
+            echo "=== Pack: $dir ==="
+            /tmp/recon-ctl validate "$dir"
+            /tmp/recon-ctl test "$dir"
+          done
+
+      - name: Dry-run sample opening-balance migration manifest
+        run: |
+          /tmp/recon-ctl migrate \
+            --dry-run \
+            --config=configs/b2b_travel \
+            --tenant=ci-migration-check \
+            examples/travel-marketplace/migration_sample.json
+
+      - name: Enforce zero BREAKING TigerBeetle schema changes on PRs
+        if: github.event_name == 'pull_request'
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          git worktree add /tmp/base-repo "$BASE_SHA"
+          trap 'git worktree remove --force /tmp/base-repo 2>/dev/null || true' EXIT
+          for dir in configs/*/; do
+            pack="$(basename "$dir")"
+            if [[ -d "/tmp/base-repo/configs/$pack" ]]; then
+              echo "=== Compatibility Diff: configs/$pack (base vs PR) ==="
+              /tmp/recon-ctl diff "/tmp/base-repo/configs/$pack" "configs/$pack"
+            else
+              echo "=== New tenant pack detected: configs/$pack (skipping base diff) ==="
+            fi
+          done
+
+      - name: Export OpenAPI 3.0.3 specs for SDK generators
+        run: |
+          mkdir -p /tmp/openapi-specs
+          for dir in configs/*/; do
+            pack="$(basename "$dir")"
+            /tmp/recon-ctl openapi --tenant="$pack" --version=3.0.3 "$dir" > "/tmp/openapi-specs/${pack}.openapi-3.0.3.json"
+          done
+          ls -lh /tmp/openapi-specs
+
+      - name: Upload OpenAPI 3.0.3 SDK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tenant-openapi-specs
+          path: /tmp/openapi-specs/*.json
+          retention-days: 14
