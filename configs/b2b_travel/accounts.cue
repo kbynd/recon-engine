@@ -311,4 +311,28 @@ accounts: {
 			total_converted: "credits_posted"
 		}
 	}
+
+	// --- Cutover / Opening Balance Migration Equity Contra Accounts ---
+
+	MigrationEquitySell: {
+		code:        900
+		prefix:      "migration_equity_sell"
+		ledger_from: "sell_currency"
+		key:         ["migration_batch", "legal_market"]
+		description: "Auditable contra account for opening financial balances migrated in sell_currency (wallets, commissions, FX sell transit)"
+		views: {
+			net_seeded: "debits_posted - credits_posted"
+		}
+	}
+
+	MigrationEquitySupplier: {
+		code:        901
+		prefix:      "migration_equity_supplier"
+		ledger_from: "supplier_currency"
+		key:         ["migration_batch", "supplier_currency"]
+		description: "Auditable contra account for opening financial balances migrated in supplier_currency (payables, clawbacks, FX buy transit)"
+		views: {
+			net_seeded: "debits_posted - credits_posted"
+		}
+	}
 }

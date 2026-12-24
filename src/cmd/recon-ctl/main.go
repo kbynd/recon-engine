@@ -7,6 +7,8 @@
 //	recon-ctl inspect  <config-dir>
 //	recon-ctl test     <config-dir>
 //	recon-ctl diff     <old-config-dir> <new-config-dir>
+//	recon-ctl openapi  [--tenant=<id>] [--version=3.0.3|3.1.0] <config-dir>
+//	recon-ctl migrate  [--dry-run --config=<dir>] [--engine=<url>] [--tenant=<id>] <manifest.json>
 package main
 
 import (
@@ -42,6 +44,8 @@ func main() {
 		os.Exit(cmdDiff(os.Args[2], os.Args[3]))
 	case "openapi":
 		os.Exit(cmdOpenAPI(os.Args[2:]))
+	case "migrate":
+		os.Exit(cmdMigrate(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", cmd)
 		usage()
@@ -57,7 +61,8 @@ Commands:
   inspect  <dir>            Print compiled ledgers, accounts, flows, and proofs
   test     <dir>            Execute all bundled CUE scenarios + blocking proofs against TB simulator
   diff     <old> <new>      Compare two config versions; exits 1 on BREAKING TB schema changes
-  openapi  [flags] <dir>    Emit OpenAPI 3.0.3/3.1.0 JSON for oapi-codegen / openapi-typescript SDK generation`)
+  openapi  [flags] <dir>    Emit OpenAPI 3.0.3/3.1.0 JSON for oapi-codegen / openapi-typescript SDK generation
+  migrate  [flags] <file>   Seed opening balances from a staged JSON manifest (idempotent + P1 cutover gate)`)
 }
 
 func cmdOpenAPI(args []string) int {

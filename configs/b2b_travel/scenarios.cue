@@ -565,4 +565,133 @@ scenarios: {
 			},
 		]
 	}
+
+	// 6. Cutover Opening Balance Migration followed by live post-cutover cancellation, FX settlement, and supplier settlement
+	opening_balance_migration_and_post_cutover_ops: {
+		description: "Migrates pre-cutover inventory, agent balances, supplier payables, and open FX positions, then executes live post-cutover operations with all proofs passing"
+		steps: [
+			{
+				flow:     "AllotmentLoaded"
+				event_id: 6001
+				payload: {
+					supplier_id:   "sup-marriott"
+					hotel_code:    "MAR-PAR"
+					room_type:     "DELUXE"
+					business_date: "2027-01-10"
+					rooms:         10
+					contract_id:   "CTR-MAR-2026"
+				}
+			},
+			{
+				flow:     "OpeningInventoryMigrated"
+				event_id: 6002
+				payload: {
+					migration_batch: "CUTOVER-2026-12"
+					agent_id:        "agt-thomascook"
+					supplier_id:     "sup-marriott"
+					hotel_code:      "MAR-PAR"
+					room_type:       "DELUXE"
+					business_date:   "2027-01-10"
+					confirmed_rooms: 3
+				}
+			},
+			{
+				flow:     "OpeningAgentBalanceMigrated"
+				event_id: 6003
+				payload: {
+					migration_batch:    "CUTOVER-2026-12"
+					agent_id:           "agt-thomascook"
+					legal_market:       "GB"
+					wallet_balance:     250000
+					commission_payable: 15000
+				}
+			},
+			{
+				flow:     "OpeningSupplierBalanceMigrated"
+				event_id: 6004
+				payload: {
+					migration_batch:   "CUTOVER-2026-12"
+					supplier_id:       "sup-marriott"
+					supplier_currency: "EUR"
+					booking_date:      "2026-12-24"
+					payable_balance:   78000
+				}
+			},
+			{
+				flow:     "OpeningFXPositionMigrated"
+				event_id: 6005
+				payload: {
+					migration_batch:   "CUTOVER-2026-12"
+					legal_market:      "GB"
+					supplier_currency: "EUR"
+					booking_date:      "2026-12-24"
+					sell_amount:       66000
+					buy_amount:        78000
+				}
+			},
+			// Post-cutover: Treasury settles the migrated FX exposure cleanly!
+			{
+				flow:     "FXSettled"
+				event_id: 6006
+				payload: {
+					sell_currency:      "GBP"
+					supplier_currency:  "EUR"
+					fx_date:            "2026-12-24"
+					booked_sell_amount: 66000
+					actual_sell_amount: 65500
+					buy_amount:         78000
+					fx_gain_amount:     500
+				}
+			},
+			// Post-cutover: Wire migrated SupplierPayable through SettlementClearing (I7)!
+			{
+				flow:     "SupplierSettlementRun"
+				event_id: 6007
+				payload: {
+					supplier_id:       "sup-marriott"
+					contract_id:       "CTR-MAR-2026"
+					period_ref:        "2026-12-MIG"
+					supplier_currency: "EUR"
+					rows: [{ correlated_event_id: 6004, amount: 78000, booking_date: "2026-12-24" }]
+				}
+			},
+		]
+		assert_accounts: [
+			{
+				account: "SupplierInventory"
+				params: { supplier_id: "sup-marriott", business_date: "2027-01-10", hotel_code: "MAR-PAR", room_type: "DELUXE" }
+				views: { available: 7 }
+			},
+			{
+				account: "AgentSupplierBookings"
+				params: { agent_id: "agt-thomascook", supplier_id: "sup-marriott", business_date: "2027-01-10", hotel_code: "MAR-PAR", room_type: "DELUXE" }
+				views: { confirmed_rooms: 3 }
+			},
+			{
+				account: "AgentWallet"
+				params: { agent_id: "agt-thomascook", legal_market: "GB", sell_currency: "GBP" }
+				views: { available_balance: 250000 }
+			},
+			{
+				account: "AgentCommissionPayable"
+				params: { agent_id: "agt-thomascook", legal_market: "GB", sell_currency: "GBP" }
+				views: { payable: 15000 }
+			},
+			{
+				account: "MigrationEquitySell"
+				params: { migration_batch: "CUTOVER-2026-12", legal_market: "GB", sell_currency: "GBP" }
+				views: { net_seeded: 331000 } // 250000 wallet + 15000 comm + 66000 FX sell
+			},
+			{
+				account: "SupplierPayable"
+				params: { supplier_id: "sup-marriott", booking_date: "2026-12-24", supplier_currency: "EUR" }
+				views: { net_balance: 0, total_settled: 78000 }
+			},
+			{
+				account: "FXGainLoss"
+				params: { sell_currency: "GBP", supplier_currency: "EUR", booking_date: "2026-12-24" }
+				views: { net_gain: 500 }
+			},
+		]
+	}
 }

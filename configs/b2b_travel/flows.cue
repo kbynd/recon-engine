@@ -736,4 +736,162 @@ flows: {
 			},
 		]
 	}
+
+	// --- Cutover / Opening Balance Migration Flows (Opcodes 80-83) ---
+
+	// M1 — Migrate already-confirmed agent bookings on top of loaded supplier allotment (preserves P2)
+	OpeningInventoryMigrated: {
+		opcode:      80
+		description: "Migrates pre-cutover confirmed agent room blocks from SupplierInventory to AgentSupplierBookings while preserving P2 inventory conservation"
+		fields: {
+			migration_batch: { type: "string", required: true }
+			agent_id:        { type: "string", required: true }
+			supplier_id:     { type: "string", required: true }
+			hotel_code:      { type: "string", required: true }
+			room_type:       { type: "string", required: true }
+			business_date:   { type: "date",   required: true }
+			confirmed_rooms: { type: "uint",   required: true, min: 1 }
+		}
+		transfers: [
+			{
+				leg:    "migrate_agent_confirmed_rooms"
+				code:   85
+				debit:  "SupplierInventory"
+				credit: "AgentSupplierBookings"
+				amount: "confirmed_rooms"
+			},
+		]
+	}
+
+	// M2 — Migrate opening Agent financial balances (wallet, accrued commission, commission clawback)
+	OpeningAgentBalanceMigrated: {
+		opcode:      81
+		description: "Seeds pre-cutover AgentWallet, AgentCommissionPayable, and AgentCommissionClawback balances from MigrationEquitySell"
+		fields: {
+			migration_batch:     { type: "string", required: true }
+			agent_id:            { type: "string", required: true }
+			legal_market:        { type: "string", required: true, in_table: "markets" }
+			wallet_balance:      { type: "uint",   required: false }
+			commission_payable:  { type: "uint",   required: false }
+			commission_clawback: { type: "uint",   required: false }
+		}
+		bindings: [
+			{ name: "sell_currency", expr: "lookup('markets', legal_market, 'currency')" },
+		]
+		pre_checks: [
+			{
+				name:    "M2_non_empty_balance"
+				expr:    "wallet_balance > 0 || commission_payable > 0 || commission_clawback > 0"
+				message: "at least one opening agent balance must be > 0"
+			},
+		]
+		linked: true
+		transfers: [
+			{
+				leg:    "migrate_agent_wallet"
+				code:   86
+				when:   "wallet_balance > 0"
+				debit:  "MigrationEquitySell"
+				credit: "AgentWallet"
+				amount: "wallet_balance"
+			},
+			{
+				leg:    "migrate_agent_comm_payable"
+				code:   87
+				when:   "commission_payable > 0"
+				debit:  "MigrationEquitySell"
+				credit: "AgentCommissionPayable"
+				amount: "commission_payable"
+			},
+			{
+				leg:    "migrate_agent_comm_clawback"
+				code:   88
+				when:   "commission_clawback > 0"
+				debit:  "AgentCommissionClawback"
+				credit: "MigrationEquitySell"
+				amount: "commission_clawback"
+			},
+		]
+	}
+
+	// M3 — Migrate opening Supplier financial balances (payable & clawback receivable)
+	OpeningSupplierBalanceMigrated: {
+		opcode:      82
+		description: "Seeds pre-cutover SupplierPayable and SupplierReceivable balances from MigrationEquitySupplier"
+		fields: {
+			migration_batch:     { type: "string", required: true }
+			supplier_id:         { type: "string", required: true }
+			supplier_currency:   { type: "string", required: true, enum: ["INR", "USD", "EUR", "GBP"] }
+			booking_date:        { type: "date",   required: true }
+			payable_balance:     { type: "uint",   required: false }
+			receivable_clawback: { type: "uint",   required: false }
+		}
+		pre_checks: [
+			{
+				name:    "M3_non_empty_balance"
+				expr:    "payable_balance > 0 || receivable_clawback > 0"
+				message: "at least one opening supplier balance must be > 0"
+			},
+		]
+		linked: true
+		transfers: [
+			{
+				leg:    "migrate_supplier_payable"
+				code:   89
+				when:   "payable_balance > 0"
+				debit:  "MigrationEquitySupplier"
+				credit: "SupplierPayable"
+				amount: "payable_balance"
+			},
+			{
+				leg:    "migrate_supplier_receivable"
+				code:   90
+				when:   "receivable_clawback > 0"
+				debit:  "SupplierReceivable"
+				credit: "MigrationEquitySupplier"
+				amount: "receivable_clawback"
+			},
+		]
+	}
+
+	// M4 — Migrate open cross-currency FX transit exposure awaiting treasury settlement
+	OpeningFXPositionMigrated: {
+		opcode:      83
+		description: "Seeds pre-cutover FXTransitSell and FXTransitBuy positions from MigrationEquity accounts"
+		fields: {
+			migration_batch:   { type: "string", required: true }
+			legal_market:      { type: "string", required: true, in_table: "markets" }
+			supplier_currency: { type: "string", required: true, enum: ["INR", "USD", "EUR", "GBP"] }
+			booking_date:      { type: "date",   required: true }
+			sell_amount:       { type: "uint",   required: true, min: 1 }
+			buy_amount:        { type: "uint",   required: true, min: 1 }
+		}
+		bindings: [
+			{ name: "sell_currency", expr: "lookup('markets', legal_market, 'currency')" },
+		]
+		pre_checks: [
+			{
+				name:    "M4_distinct_currencies"
+				expr:    "sell_currency != supplier_currency"
+				message: "OpeningFXPositionMigrated requires distinct sell_currency and supplier_currency"
+			},
+		]
+		linked: true
+		transfers: [
+			{
+				leg:    "migrate_fx_transit_sell"
+				code:   91
+				debit:  "MigrationEquitySell"
+				credit: "FXTransitSell"
+				amount: "sell_amount"
+			},
+			{
+				leg:    "migrate_fx_transit_buy"
+				code:   92
+				debit:  "FXTransitBuy"
+				credit: "MigrationEquitySupplier"
+				amount: "buy_amount"
+			},
+		]
+	}
 }

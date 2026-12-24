@@ -1,0 +1,215 @@
+{
+  "batch_id": "cutover-2026-12-24",
+  "description": "Sample B2B Travel Marketplace opening-balance migration from legacy ERP (inventory allotments, pre-cutover agent bookings, agent wallets/commissions, supplier payables/clawbacks, and open cross-currency FX positions)",
+  "stages": [
+    {
+      "name": "1-supplier-allotments",
+      "events": [
+        {
+          "key": "allot-taj-goa-deluxe-2027-01-15",
+          "flow": "AllotmentLoaded",
+          "payload": {
+            "supplier_id": "sup-taj",
+            "hotel_code": "TAJ-GOA",
+            "room_type": "DELUXE",
+            "business_date": "2027-01-15",
+            "rooms": 20,
+            "contract_id": "CTR-TAJ-2026"
+          }
+        },
+        {
+          "key": "allot-mar-par-deluxe-2027-01-15",
+          "flow": "AllotmentLoaded",
+          "payload": {
+            "supplier_id": "sup-marriott",
+            "hotel_code": "MAR-PAR",
+            "room_type": "DELUXE",
+            "business_date": "2027-01-15",
+            "rooms": 12,
+            "contract_id": "CTR-MAR-2026"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2-pre-cutover-agent-bookings",
+      "events": [
+        {
+          "key": "inv-mmt-taj-goa-2027-01-15",
+          "flow": "OpeningInventoryMigrated",
+          "payload": {
+            "migration_batch": "cutover-2026-12-24",
+            "agent_id": "agt-mmt",
+            "supplier_id": "sup-taj",
+            "hotel_code": "TAJ-GOA",
+            "room_type": "DELUXE",
+            "business_date": "2027-01-15",
+            "confirmed_rooms": 6
+          }
+        },
+        {
+          "key": "inv-tc-mar-par-2027-01-15",
+          "flow": "OpeningInventoryMigrated",
+          "payload": {
+            "migration_batch": "cutover-2026-12-24",
+            "agent_id": "agt-thomascook",
+            "supplier_id": "sup-marriott",
+            "hotel_code": "MAR-PAR",
+            "room_type": "DELUXE",
+            "business_date": "2027-01-15",
+            "confirmed_rooms": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "3-opening-financial-balances",
+      "events": [
+        {
+          "key": "agt-fin-mmt-in",
+          "flow": "OpeningAgentBalanceMigrated",
+          "payload": {
+            "migration_batch": "cutover-2026-12-24",
+            "agent_id": "agt-mmt",
+            "legal_market": "IN",
+            "wallet_balance": 15000000,
+            "commission_payable": 450000
+          }
+        },
+        {
+          "key": "agt-fin-tc-gb",
+          "flow": "OpeningAgentBalanceMigrated",
+          "payload": {
+            "migration_batch": "cutover-2026-12-24",
+            "agent_id": "agt-thomascook",
+            "legal_market": "GB",
+            "wallet_balance": 320000,
+            "commission_payable": 28000,
+            "commission_clawback": 4500
+          }
+        },
+        {
+          "key": "sup-fin-taj-inr",
+          "flow": "OpeningSupplierBalanceMigrated",
+          "payload": {
+            "migration_batch": "cutover-2026-12-24",
+            "supplier_id": "sup-taj",
+            "supplier_currency": "INR",
+            "booking_date": "2026-12-24",
+            "payable_balance": 7200000
+          }
+        },
+        {
+          "key": "sup-fin-marriott-eur",
+          "flow": "OpeningSupplierBalanceMigrated",
+          "payload": {
+            "migration_batch": "cutover-2026-12-24",
+            "supplier_id": "sup-marriott",
+            "supplier_currency": "EUR",
+            "booking_date": "2026-12-24",
+            "payable_balance": 104000,
+            "receivable_clawback": 12000
+          }
+        },
+        {
+          "key": "fx-gbp-eur-2026-12-24",
+          "flow": "OpeningFXPositionMigrated",
+          "payload": {
+            "migration_batch": "cutover-2026-12-24",
+            "legal_market": "GB",
+            "supplier_currency": "EUR",
+            "booking_date": "2026-12-24",
+            "sell_amount": 88440,
+            "buy_amount": 104000
+          }
+        }
+      ]
+    }
+  ],
+  "verify_records": [
+    {
+      "account": "SupplierInventory",
+      "params": {
+        "supplier_id": "sup-taj",
+        "business_date": "2027-01-15",
+        "hotel_code": "TAJ-GOA",
+        "room_type": "DELUXE"
+      },
+      "expected": { "available": 14 }
+    },
+    {
+      "account": "AgentSupplierBookings",
+      "params": {
+        "agent_id": "agt-mmt",
+        "supplier_id": "sup-taj",
+        "business_date": "2027-01-15",
+        "hotel_code": "TAJ-GOA",
+        "room_type": "DELUXE"
+      },
+      "expected": { "confirmed_rooms": 6 }
+    },
+    {
+      "account": "SupplierInventory",
+      "params": {
+        "supplier_id": "sup-marriott",
+        "business_date": "2027-01-15",
+        "hotel_code": "MAR-PAR",
+        "room_type": "DELUXE"
+      },
+      "expected": { "available": 8 }
+    },
+    {
+      "account": "AgentWallet",
+      "params": {
+        "agent_id": "agt-mmt",
+        "legal_market": "IN",
+        "sell_currency": "INR"
+      },
+      "expected": { "available_balance": 15000000 }
+    },
+    {
+      "account": "AgentCommissionClawback",
+      "params": {
+        "agent_id": "agt-thomascook",
+        "legal_market": "GB",
+        "sell_currency": "GBP"
+      },
+      "expected": { "owed_by_agent": 4500 }
+    },
+    {
+      "account": "SupplierPayable",
+      "params": {
+        "supplier_id": "sup-marriott",
+        "booking_date": "2026-12-24",
+        "supplier_currency": "EUR"
+      },
+      "expected": { "net_balance": 104000 }
+    },
+    {
+      "account": "SupplierReceivable",
+      "params": {
+        "supplier_id": "sup-marriott",
+        "supplier_currency": "EUR"
+      },
+      "expected": { "owed_by_supplier": 12000 }
+    },
+    {
+      "account": "FXTransitSell",
+      "params": {
+        "sell_currency": "GBP",
+        "supplier_currency": "EUR",
+        "booking_date": "2026-12-24"
+      },
+      "expected": { "net_balance": 88440 }
+    },
+    {
+      "account": "FXTransitBuy",
+      "params": {
+        "supplier_currency": "EUR",
+        "sell_currency": "GBP",
+        "booking_date": "2026-12-24"
+      },
+      "expected": { "net_exposure": 104000 }
+    }
+  ]
+}
