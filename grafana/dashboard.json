@@ -10,429 +10,103 @@
     }
   ],
   "__requires": [
-    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "9.0.0" },
+    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0" },
     { "type": "datasource", "id": "prometheus", "name": "Prometheus", "version": "1.0.0" },
     { "type": "panel", "id": "timeseries", "name": "Time series", "version": "" },
-    { "type": "panel", "id": "stat", "name": "Stat", "version": "" },
-    { "type": "panel", "id": "gauge", "name": "Gauge", "version": "" }
+    { "type": "panel", "id": "stat", "name": "Stat", "version": "" }
   ],
-  "annotations": { "list": [] },
-  "description": "TravelRecon live ledger — inventory, financial, and TB performance",
+  "description": "Recon Engine — Multi-Tenant Business Commands, TigerBeetle Micro-Batcher, Proofs & Runtime Health",
   "editable": true,
-  "fiscalYearStartMonth": 0,
-  "graphTooltip": 1,
-  "id": null,
-  "links": [],
+  "schemaVersion": 39,
+  "title": "Recon Engine (Multi-Tenant Ledger)",
+  "uid": "recon-engine-beta",
   "panels": [
-
     {
-      "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
-      "id": 100,
-      "title": "Throughput",
-      "type": "row"
-    },
-
-    {
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "reqps"
-        },
-        "overrides": []
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 1 },
+      "type": "stat",
       "id": 1,
-      "options": { "tooltip": { "mode": "multi" } },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "sum(rate(recon_http_requests_total[1m])) by (handler)",
-          "legendFormat": "{{handler}}",
-          "refId": "A"
-        }
-      ],
-      "title": "HTTP requests/sec by handler",
-      "type": "timeseries"
-    },
-
-    {
+      "title": "Active Tenants",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "reqps"
-        },
-        "overrides": [
-          {
-            "matcher": { "id": "byFrameRefID", "options": "B" },
-            "properties": [
-              { "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }
-            ]
-          }
-        ]
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 1 },
+      "targets": [{ "expr": "recon_tenants_active", "refId": "A" }]
+    },
+    {
+      "type": "stat",
       "id": 2,
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "sum(rate(recon_http_requests_total{status=~\"2..\"}[1m]))",
-          "legendFormat": "2xx",
-          "refId": "A"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "sum(rate(recon_http_requests_total{status=~\"4..\"}[1m]))",
-          "legendFormat": "4xx (dead-letter)",
-          "refId": "B"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "sum(rate(recon_http_requests_total{status=~\"5..\"}[1m]))",
-          "legendFormat": "5xx (error)",
-          "refId": "C"
-        }
-      ],
-      "title": "HTTP status breakdown",
-      "type": "timeseries"
-    },
-
-    {
-      "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 8 },
-      "id": 101,
-      "title": "TigerBeetle",
-      "type": "row"
-    },
-
-    {
+      "title": "Peak TB Batch Transfers",
+      "gridPos": { "h": 4, "w": 5, "x": 4, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "s"
-        }
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 9 },
+      "targets": [{ "expr": "recon_tb_max_batch_transfers", "refId": "A" }]
+    },
+    {
+      "type": "stat",
       "id": 3,
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.50, rate(recon_tb_create_transfers_duration_seconds_bucket[1m]))",
-          "legendFormat": "p50 transfers",
-          "refId": "A"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.95, rate(recon_tb_create_transfers_duration_seconds_bucket[1m]))",
-          "legendFormat": "p95 transfers",
-          "refId": "B"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.99, rate(recon_tb_create_transfers_duration_seconds_bucket[1m]))",
-          "legendFormat": "p99 transfers",
-          "refId": "C"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.99, rate(recon_tb_create_accounts_duration_seconds_bucket[1m]))",
-          "legendFormat": "p99 accounts",
-          "refId": "D"
-        }
-      ],
-      "title": "TigerBeetle latency (p50/p95/p99)",
-      "type": "timeseries"
-    },
-
-    {
+      "title": "Avg TB Flush (ms)",
+      "gridPos": { "h": 4, "w": 5, "x": 9, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "short"
-        }
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 9 },
+      "targets": [{ "expr": "recon_tb_avg_flush_seconds * 1000", "refId": "A" }]
+    },
+    {
+      "type": "stat",
       "id": 4,
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(recon_tb_transfers_total[1m]) * 60",
-          "legendFormat": "transfers/min",
-          "refId": "A"
-        }
-      ],
-      "title": "TB transfer legs/min",
-      "type": "timeseries"
-    },
-
-    {
-      "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 16 },
-      "id": 102,
-      "title": "Booking activity",
-      "type": "row"
-    },
-
-    {
+      "title": "Account Cache Hit Ratio",
+      "gridPos": { "h": 4, "w": 5, "x": 14, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "reqps"
-        }
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 17 },
+      "targets": [{ "expr": "sum(recon_account_cache_hits_total) / clamp_min(sum(recon_account_cache_hits_total) + sum(recon_account_cache_misses_total), 1)", "refId": "A" }]
+    },
+    {
+      "type": "stat",
       "id": 5,
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(recon_http_requests_total{handler=\"api_inventory\",method=\"POST\"}[1m])",
-          "legendFormat": "holds+confirms+voids",
-          "refId": "A"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(recon_http_requests_total{handler=\"api_bookings\",method=\"POST\"}[1m])",
-          "legendFormat": "paid+cancelled",
-          "refId": "B"
-        },
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "rate(recon_http_requests_total{handler=\"api_allotments\",method=\"POST\"}[1m])",
-          "legendFormat": "allotments",
-          "refId": "C"
-        }
-      ],
-      "title": "Event rates by category",
-      "type": "timeseries"
-    },
-
-    {
+      "title": "Failed Blocking Proofs",
+      "gridPos": { "h": 4, "w": 5, "x": 19, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "short"
-        }
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 17 },
-      "id": 6,
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "recon_sse_subscribers",
-          "legendFormat": "SSE subscribers",
-          "refId": "A"
-        }
-      ],
-      "title": "Live dashboard connections (SSE)",
-      "type": "timeseries"
+      "targets": [{ "expr": "sum(recon_proof_runs_total{passed=\"false\"}) or vector(0)", "refId": "A" }]
     },
-
     {
-      "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 24 },
-      "id": 103,
-      "title": "HTTP latency",
-      "type": "row"
-    },
-
-    {
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "s"
-        }
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 25 },
-      "id": 7,
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.95, sum(rate(recon_http_duration_seconds_bucket[1m])) by (handler, le))",
-          "legendFormat": "p95 {{handler}}",
-          "refId": "A"
-        }
-      ],
-      "title": "HTTP p95 latency by handler",
-      "type": "timeseries"
-    },
-
-    {
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "lineWidth": 2, "fillOpacity": 10 },
-          "unit": "s"
-        }
-      },
-      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 25 },
-      "id": 8,
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.99, sum(rate(recon_http_duration_seconds_bucket[1m])) by (handler, le))",
-          "legendFormat": "p99 {{handler}}",
-          "refId": "A"
-        }
-      ],
-      "title": "HTTP p99 latency by handler",
-      "type": "timeseries"
-    },
-
-    {
-      "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 },
-      "id": 104,
-      "title": "Stat cards",
-      "type": "row"
-    },
-
-    {
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "thresholds" },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "yellow", "value": 100 },
-              { "color": "red", "value": 500 }
-            ]
-          },
-          "unit": "short",
-          "mappings": []
-        }
-      },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 33 },
+      "type": "timeseries",
       "id": 10,
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "background" },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "recon_sse_subscribers",
-          "legendFormat": "SSE clients",
-          "refId": "A"
-        }
-      ],
-      "title": "Active dashboard viewers",
-      "type": "stat"
-    },
-
-    {
+      "title": "Business Commands/sec by Tenant & Command",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "thresholds" },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null }
-            ]
-          },
-          "unit": "short"
-        }
-      },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 33 },
+      "targets": [{ "expr": "sum by (tenant, command) (rate(recon_commands_total[1m]))", "legendFormat": "{{tenant}} / {{command}}", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
       "id": 11,
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "background" },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "increase(recon_tb_transfers_total[1h])",
-          "legendFormat": "TB legs",
-          "refId": "A"
-        }
-      ],
-      "title": "TB transfer legs (last 1h)",
-      "type": "stat"
-    },
-
-    {
+      "title": "TigerBeetle Transfers/sec Committed",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "thresholds" },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "red", "value": 1 }
-            ]
-          },
-          "unit": "reqps"
-        }
-      },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 33 },
+      "targets": [{ "expr": "sum by (tenant) (rate(recon_command_transfers_total[1m]))", "legendFormat": "{{tenant}}", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
       "id": 12,
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "background" },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "sum(rate(recon_http_requests_total{status=~\"5..\"}[5m]))",
-          "legendFormat": "5xx/s",
-          "refId": "A"
-        }
-      ],
-      "title": "Error rate (5xx)",
-      "type": "stat"
-    },
-
-    {
+      "title": "HTTP Latency p50 / p95 / p99 (s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "thresholds" },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "yellow", "value": 0.01 },
-              { "color": "red", "value": 0.05 }
-            ]
-          },
-          "unit": "s"
-        }
-      },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 33 },
-      "id": 13,
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "textMode": "auto", "colorMode": "background" },
       "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-          "expr": "histogram_quantile(0.99, rate(recon_tb_create_transfers_duration_seconds_bucket[1m]))",
-          "legendFormat": "TB p99",
-          "refId": "A"
-        }
-      ],
-      "title": "TB CreateTransfers p99",
-      "type": "stat"
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(recon_http_request_duration_seconds_bucket[1m])))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(recon_http_request_duration_seconds_bucket[1m])))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(recon_http_request_duration_seconds_bucket[1m])))", "legendFormat": "p99", "refId": "C" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 13,
+      "title": "Command Outcomes (ok / idempotent / conflict / errors)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [{ "expr": "sum by (outcome) (rate(recon_commands_total[1m]))", "legendFormat": "{{outcome}}", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "id": 14,
+      "title": "Go Runtime — Goroutines & Heap Inuse",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "go_goroutines", "legendFormat": "goroutines", "refId": "A" },
+        { "expr": "go_memstats_heap_inuse_bytes / 1048576", "legendFormat": "heap_inuse_MiB", "refId": "B" }
+      ]
     }
-
-  ],
-  "refresh": "5s",
-  "schemaVersion": 36,
-  "style": "dark",
-  "tags": ["travel-recon", "ledger", "tigerbeetle"],
-  "templating": { "list": [] },
-  "time": { "from": "now-15m", "to": "now" },
-  "timepicker": {},
-  "timezone": "browser",
-  "title": "TravelRecon — Live Ledger",
-  "uid": "travel-recon-ledger",
-  "version": 1
+  ]
 }

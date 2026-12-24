@@ -15,6 +15,7 @@ import (
 	"github.com/travel-recon/recon/pkg/corestore"
 	"github.com/travel-recon/recon/pkg/engine"
 	"github.com/travel-recon/recon/pkg/executor"
+	"github.com/travel-recon/recon/pkg/metrics"
 	"github.com/travel-recon/recon/pkg/spec"
 	"github.com/travel-recon/recon/pkg/tenant"
 )
@@ -61,9 +62,19 @@ func TestBeta_AuthTenantIsolationAuditAndOutboxAck(t *testing.T) {
 
 	const adminSecret = "beta-super-secret-admin-key"
 	authMgr := auth.NewManager(adminSecret, platform)
+	prom := metrics.New(func() []metrics.TenantSnapshot {
+		var out []metrics.TenantSnapshot
+		for _, s := range reg.List() {
+			if rt, ok := reg.Get(s.TenantID); ok {
+				out = append(out, metrics.TenantSnapshot{TenantID: rt.ID, ExecStats: rt.Exec.Stats()})
+			}
+		}
+		return out
+	})
 	srv := tenant.NewServerWithOptions(reg, tenant.ServerOptions{
 		Auth:     authMgr,
 		Platform: platform,
+		Metrics:  prom,
 	})
 
 	// 1. Unauthenticated requests must be rejected with 401 + structured error + X-Request-Id.
@@ -159,6 +170,18 @@ func TestBeta_AuthTenantIsolationAuditAndOutboxAck(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &auditResp)
 	if len(auditResp.Entries) < 2 {
 		t.Fatalf("expected >= 2 audit entries (create + revoke), got %d", len(auditResp.Entries))
+	}
+
+	// 9. Prometheus /metrics scrape exposes commands, transfers, and active tenants.
+	rec = doAuthReq(t, srv, "GET", "/metrics", "", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics failed (%d)", rec.Code)
+	}
+	metricsText := rec.Body.String()
+	for _, want := range []string{"recon_commands_total", "recon_command_transfers_total", "recon_tenants_active 2", "recon_outbox_relayed_total"} {
+		if !strings.Contains(metricsText, want) {
+			t.Fatalf("expected %q in Prometheus /metrics output", want)
+		}
 	}
 }
 

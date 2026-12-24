@@ -1,0 +1,43 @@
+groups:
+  - name: recon_engine_beta_alerts
+    rules:
+      - alert: ReconBlockingProofFailed
+        expr: increase(recon_proof_runs_total{passed="false"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Blocking reconciliation proof failed on tenant {{ $labels.tenant }}"
+          description: "Proof {{ $labels.proof }} failed in the last 5m. Investigate ledger conservation before closing period."
+
+      - alert: ReconHigh5xxRate
+        expr: sum(rate(recon_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(recon_http_requests_total[5m])), 1) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "recon-engine 5xx error rate exceeded 1%"
+
+      - alert: ReconPendingSweeperErrors
+        expr: increase(recon_pending_sweeper_total{outcome="error"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PendingSweeper encountered errors reconciling stranded PENDING events"
+
+      - alert: ReconTBFlushLatencyHigh
+        expr: recon_tb_avg_flush_seconds > 0.25
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TigerBeetle average batch flush exceeded 250ms ({{ $value }}s)"
+
+      - alert: ReconGoroutineLeakSuspected
+        expr: go_goroutines > 5000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High goroutine count on recon-engine ({{ $value }})"

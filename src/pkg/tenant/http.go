@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -15,25 +16,32 @@ import (
 	"github.com/travel-recon/recon/pkg/corestore"
 	"github.com/travel-recon/recon/pkg/engine"
 	"github.com/travel-recon/recon/pkg/executor"
+	"github.com/travel-recon/recon/pkg/metrics"
 	"github.com/travel-recon/recon/pkg/recon"
 )
 
 const defaultMaxBodyBytes int64 = 4 << 20 // 4 MiB
 
-// ServerOptions configures optional security, audit logging, and HTTP limits.
+// ServerOptions configures optional security, metrics, structured logging,
+// audit logging, and HTTP limits.
 type ServerOptions struct {
 	Auth         *auth.Manager
 	Platform     corestore.PlatformStore
+	Metrics      *metrics.Collector
+	Logger       *slog.Logger
 	MaxBodyBytes int64
 }
 
 // Server exposes the multi-tenant Business Command API, OpenAPI 3.1 generator,
 // tenant-scoped account/reconciliation/outbox routes, live tenant onboarding,
-// per-tenant API key management, immutable audit log, and /admin Configurator UI.
+// per-tenant API key management, immutable audit log, Prometheus /metrics,
+// and /admin Configurator UI.
 type Server struct {
 	reg          *Registry
 	auth         *auth.Manager
 	platform     corestore.PlatformStore
+	metrics      *metrics.Collector
+	logger       *slog.Logger
 	maxBodyBytes int64
 	mux          *http.ServeMux
 }
@@ -43,8 +51,8 @@ func NewServer(reg *Registry) *Server {
 	return NewServerWithOptions(reg, ServerOptions{})
 }
 
-// NewServerWithOptions creates a multi-tenant HTTP server with auth, audit log,
-// and request size limits configured.
+// NewServerWithOptions creates a multi-tenant HTTP server with auth, metrics,
+// structured logging, audit log, and request size limits configured.
 func NewServerWithOptions(reg *Registry, opts ServerOptions) *Server {
 	maxBody := opts.MaxBodyBytes
 	if maxBody <= 0 {
@@ -54,6 +62,8 @@ func NewServerWithOptions(reg *Registry, opts ServerOptions) *Server {
 		reg:          reg,
 		auth:         opts.Auth,
 		platform:     opts.Platform,
+		metrics:      opts.Metrics,
+		logger:       opts.Logger,
 		maxBodyBytes: maxBody,
 		mux:          http.NewServeMux(),
 	}
@@ -61,7 +71,18 @@ func NewServerWithOptions(reg *Registry, opts ServerOptions) *Server {
 	return s
 }
 
+type statusCapture struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sc *statusCapture) WriteHeader(code int) {
+	sc.status = code
+	sc.ResponseWriter.WriteHeader(code)
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	reqID := r.Header.Get("X-Request-Id")
 	if reqID == "" {
 		reqID = newRequestID()
@@ -71,7 +92,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil && s.maxBodyBytes > 0 {
 		r.Body = http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
 	}
-	s.mux.ServeHTTP(w, r)
+	sc := &statusCapture{ResponseWriter: w, status: http.StatusOK}
+	s.mux.ServeHTTP(sc, r)
+
+	dur := time.Since(start)
+	tid := r.PathValue("tenant")
+	handlerName := r.Pattern
+	if handlerName == "" {
+		handlerName = r.Method + " " + r.URL.Path
+	}
+	if s.metrics != nil && r.URL.Path != "/metrics" {
+		s.metrics.ObserveHTTP(tid, handlerName, sc.status, dur)
+	}
+	if s.logger != nil && r.URL.Path != "/healthz" && r.URL.Path != "/metrics" {
+		s.logger.Info("http_request",
+			"request_id", reqID,
+			"method", r.Method,
+			"path", r.URL.Path,
+			"tenant_id", tid,
+			"status", sc.status,
+			"latency_ms", float64(dur.Microseconds())/1000.0,
+		)
+	}
 }
 
 func (s *Server) registerRoutes() {
@@ -82,6 +124,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /admin", admin.ServeUI)
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/metrics", s.handleMetrics)
+	if s.metrics != nil {
+		s.mux.Handle("GET /metrics", s.metrics.Handler())
+	}
 
 	// Tenant discovery, live onboarding, API key lifecycle, and audit trail
 	s.mux.HandleFunc("GET /v1/tenants", s.handleListTenants)
@@ -487,9 +532,15 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 
 	res, err := rt.Exec.Execute(r.Context(), env)
 	if err != nil {
+		s.metrics.ObserveCommand(rt.ID, command, errorCode(err), 0)
 		writeStructuredErr(w, r, errorStatus(err), errorCode(err), err.Error())
 		return
 	}
+	outcome := "ok"
+	if res.Idempotent {
+		outcome = "idempotent"
+	}
+	s.metrics.ObserveCommand(rt.ID, res.Flow, outcome, res.TransferCnt)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tenant_id":      rt.ID,
 		"event_id":       res.EventID,
@@ -547,6 +598,11 @@ func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome, err := rt.Recon.RunSession(r.Context(), req)
+	if outcome != nil {
+		for _, pr := range outcome.Proofs {
+			s.metrics.ObserveProof(rt.ID, pr.ProofName, pr.Passed)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, corestore.ErrBlockingProofFailed) && outcome != nil {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
@@ -635,6 +691,7 @@ func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
 		writeStructuredErr(w, r, http.StatusInternalServerError, "outbox_ack_error", err.Error())
 		return
 	}
+	s.metrics.ObserveOutboxAck(rt.ID, len(req.IDs))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tenant_id": rt.ID, "acked": len(req.IDs)})
 }
 

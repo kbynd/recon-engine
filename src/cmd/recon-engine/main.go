@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -31,6 +32,7 @@ import (
 	"github.com/travel-recon/recon/pkg/coreworker"
 	"github.com/travel-recon/recon/pkg/engine"
 	"github.com/travel-recon/recon/pkg/executor"
+	"github.com/travel-recon/recon/pkg/metrics"
 	"github.com/travel-recon/recon/pkg/tbbackend"
 	"github.com/travel-recon/recon/pkg/tenant"
 )
@@ -66,6 +68,7 @@ func main() {
 	cdcStream     := flag.String("cdc-stream", "RECON_CDC", "NATS JetStream outbound CDC stream name")
 	schedPoll     := flag.Duration("sched-poll", 5*time.Second, "durable TTL scheduler poll interval")
 	sweepPoll     := flag.Duration("sweep-poll", 15*time.Second, "pending-event crash recovery sweeper poll interval")
+	logFormat     := flag.String("log-format", "json", "structured request log format: json | text | off")
 	enablePprof   := flag.Bool("pprof", false, "expose /debug/pprof/* endpoints for load profiling")
 	flag.Parse()
 
@@ -246,7 +249,8 @@ func main() {
 		log.Printf("recon-engine: NATS CDC outbox relay running -> %s (%s.>)", *cdcStream, *cdcPrefix)
 	}
 
-	// 6. Start multi-tenant HTTP server with optional Beta Auth + Audit Log.
+	// 6. Start multi-tenant HTTP server with Beta Auth, Prometheus /metrics,
+	// structured slog, and Audit Log.
 	authMgr := auth.NewManager(*adminKey, platformStore)
 	if authMgr.Enabled() {
 		log.Printf("recon-engine: authentication ENABLED (admin token + per-tenant SHA-256 API keys)")
@@ -254,9 +258,41 @@ func main() {
 		log.Printf("recon-engine: authentication DISABLED (pass --admin-key or RECON_ADMIN_KEY to enforce)")
 	}
 
+	promMetrics := metrics.New(func() []metrics.TenantSnapshot {
+		sums := reg.List()
+		out := make([]metrics.TenantSnapshot, 0, len(sums))
+		for _, sum := range sums {
+			rt, ok := reg.Get(sum.TenantID)
+			if !ok {
+				continue
+			}
+			var bs *executor.BatcherStats
+			if mb, ok := rt.Exec.Backend().(*executor.MicroBatcher); ok {
+				st := mb.Stats()
+				bs = &st
+			}
+			out = append(out, metrics.TenantSnapshot{
+				TenantID:   rt.ID,
+				ExecStats:  rt.Exec.Stats(),
+				BatchStats: bs,
+			})
+		}
+		return out
+	})
+
+	var reqLogger *slog.Logger
+	switch strings.ToLower(*logFormat) {
+	case "json":
+		reqLogger = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	case "text":
+		reqLogger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	}
+
 	var handler http.Handler = tenant.NewServerWithOptions(reg, tenant.ServerOptions{
 		Auth:     authMgr,
 		Platform: platformStore,
+		Metrics:  promMetrics,
+		Logger:   reqLogger,
 	})
 	if *enablePprof {
 		mux := http.NewServeMux()
@@ -289,7 +325,8 @@ func main() {
 	}()
 
 	log.Printf("recon-engine: HTTP API listening on http://%s", *listenAddr)
-	log.Printf("recon-engine: Metrics endpoint at  http://%s/v1/metrics", *listenAddr)
+	log.Printf("recon-engine: Prometheus scrape at http://%s/metrics", *listenAddr)
+	log.Printf("recon-engine: JSON metrics at      http://%s/v1/metrics", *listenAddr)
 	log.Printf("recon-engine: Configurator UI at   http://%s/admin", *listenAddr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("ListenAndServe: %v", err)

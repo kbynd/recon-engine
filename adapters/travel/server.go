@@ -36,6 +36,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) nextID() uint64 { return s.seq.Add(1) }
 
 func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
 	s.mux.HandleFunc("POST /travel/vendors", s.handleCreateVendor)
 	s.mux.HandleFunc("GET /travel/vendors", s.handleListVendors)
 	s.mux.HandleFunc("POST /travel/contracts", s.handleCreateContract)

@@ -1,0 +1,118 @@
+services:
+  tigerbeetle:
+    image: ghcr.io/tigerbeetle/tigerbeetle:0.16.78
+    security_opt:
+      - seccomp:unconfined
+    volumes:
+      - tb_data:/data
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ ! -f /data/0_0.tigerbeetle ]; then
+          /tigerbeetle format --cluster=0 --replica=0 --replica-count=1 /data/0_0.tigerbeetle
+        fi
+        exec /tigerbeetle start --addresses=0.0.0.0:3000 --cache-grid=256MiB /data/0_0.tigerbeetle
+    ports:
+      - "3000:3000"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: recon
+      POSTGRES_PASSWORD: recon_beta_password
+      POSTGRES_DB: recon
+    command: ["postgres", "-c", "max_connections=200", "-c", "synchronous_commit=on"]
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recon -d recon"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats_data:/data
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+
+  recon-engine:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tigerbeetle:
+        condition: service_started
+      nats:
+        condition: service_started
+    environment:
+      RECON_ADMIN_KEY: ${RECON_ADMIN_KEY:-beta-admin-change-me}
+      DATABASE_URL: postgres://recon:recon_beta_password@postgres:5432/recon?sslmode=disable
+    command:
+      - --tenant=travel-in:/app/configs/travel
+      - --tenant=travel-eu:/app/configs/travel
+      - --tb-addr=tigerbeetle:3000
+      - --tb-batch=true
+      - --tb-batch-max=8188
+      - --tb-batch-window=2ms
+      - --db-max-conns=64
+      - --nats=nats://nats:4222
+      - --log-format=json
+      - --pprof
+      - --listen=0.0.0.0:8080
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  travel-adapter:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    entrypoint: ["/usr/local/bin/travel-adapter"]
+    depends_on:
+      recon-engine:
+        condition: service_healthy
+    environment:
+      RECON_TENANT: travel-in
+      RECON_API_KEY: ${RECON_API_KEY:-beta-admin-change-me}
+      TRAVEL_DATABASE_URL: postgres://recon:recon_beta_password@postgres:5432/recon?sslmode=disable
+    command:
+      - --engine=http://recon-engine:8080
+      - --listen=0.0.0.0:8090
+    ports:
+      - "8090:8090"
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../grafana/alerts.yaml:/etc/prometheus/alerts.yaml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ../grafana/dashboard.json:/var/lib/grafana/dashboards/recon-engine.json:ro
+    ports:
+      - "3001:3000"
+
+volumes:
+  tb_data:
+  pg_data:
+  nats_data:
