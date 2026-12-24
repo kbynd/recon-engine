@@ -17,9 +17,11 @@ import (
 
 // TenantSnapshot provides live per-tenant counters scraped on /metrics.
 type TenantSnapshot struct {
-	TenantID   string
-	ExecStats  executor.ExecutorStats
-	BatchStats *executor.BatcherStats
+	TenantID          string
+	ExecStats         executor.ExecutorStats
+	BatchStats        *executor.BatcherStats
+	OutboxUnpublished int64
+	ScheduledPending  int64
 }
 
 // SnapshotFunc returns live runtime snapshots across all registered tenants.
@@ -167,8 +169,10 @@ var (
 	descAvgFlushSec   = prometheus.NewDesc("recon_tb_avg_flush_seconds", "Average TigerBeetle write batch flush duration in seconds.", nil, nil)
 	descLookupBatches = prometheus.NewDesc("recon_tb_lookup_batches_total", "Total coalesced LookupAccounts batches.", nil, nil)
 	descLookupDeduped = prometheus.NewDesc("recon_tb_lookup_ids_deduped_total", "Total duplicate LookupAccounts IDs eliminated by MicroBatcher.", nil, nil)
-	descCacheHits     = prometheus.NewDesc("recon_account_cache_hits_total", "Total knownAccounts cache hits per tenant.", []string{"tenant"}, nil)
-	descCacheMisses   = prometheus.NewDesc("recon_account_cache_misses_total", "Total knownAccounts cache misses per tenant.", []string{"tenant"}, nil)
+	descCacheHits        = prometheus.NewDesc("recon_account_cache_hits_total", "Total knownAccounts cache hits per tenant.", []string{"tenant"}, nil)
+	descCacheMisses      = prometheus.NewDesc("recon_account_cache_misses_total", "Total knownAccounts cache misses per tenant.", []string{"tenant"}, nil)
+	descOutboxUnpub      = prometheus.NewDesc("recon_outbox_unpublished", "Current unpublished tb_cdc_outbox rows waiting for relay or ack.", []string{"tenant"}, nil)
+	descScheduledPending = prometheus.NewDesc("recon_scheduled_pending", "Current PENDING scheduled_actions (e.g. active hold TTLs).", []string{"tenant"}, nil)
 )
 
 func (rc *runtimeCollector) Describe(ch chan<- *prometheus.Desc) {
@@ -184,6 +188,8 @@ func (rc *runtimeCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- descLookupDeduped
 	ch <- descCacheHits
 	ch <- descCacheMisses
+	ch <- descOutboxUnpub
+	ch <- descScheduledPending
 }
 
 func (rc *runtimeCollector) Collect(ch chan<- prometheus.Metric) {
@@ -194,6 +200,8 @@ func (rc *runtimeCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, s := range snaps {
 		ch <- prometheus.MustNewConstMetric(descCacheHits, prometheus.CounterValue, float64(s.ExecStats.AccountCacheHits), s.TenantID)
 		ch <- prometheus.MustNewConstMetric(descCacheMisses, prometheus.CounterValue, float64(s.ExecStats.AccountCacheMisses), s.TenantID)
+		ch <- prometheus.MustNewConstMetric(descOutboxUnpub, prometheus.GaugeValue, float64(s.OutboxUnpublished), s.TenantID)
+		ch <- prometheus.MustNewConstMetric(descScheduledPending, prometheus.GaugeValue, float64(s.ScheduledPending), s.TenantID)
 		if batch == nil && s.BatchStats != nil {
 			batch = s.BatchStats
 		}

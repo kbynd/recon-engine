@@ -240,6 +240,32 @@ func (m *MemoryStore) MarkOutboxPublished(_ context.Context, ids []int64) error 
 	return nil
 }
 
+// CountUnpublishedOutbox returns the number of unpublished CDC outbox rows.
+func (m *MemoryStore) CountUnpublishedOutbox(_ context.Context) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, ob := range m.outbox {
+		if !ob.Published {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// CountPendingScheduledActions returns the number of PENDING TTL jobs.
+func (m *MemoryStore) CountPendingScheduledActions(_ context.Context) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, row := range m.scheduled {
+		if row.Status == "PENDING" {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (m *MemoryStore) ListDueScheduledActions(_ context.Context, now time.Time, limit int) ([]ScheduledActionRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

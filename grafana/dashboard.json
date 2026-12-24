@@ -132,6 +132,17 @@
         { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "go_goroutines", "legendFormat": "goroutines", "refId": "A" },
         { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "go_memstats_heap_inuse_bytes / 1048576", "legendFormat": "heap_inuse_MiB", "refId": "B" }
       ]
+    },
+    {
+      "type": "timeseries",
+      "id": 16,
+      "title": "CDC Outbox Unpublished & Pending TTL Schedules",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "recon_outbox_unpublished", "legendFormat": "{{tenant}} outbox_unpublished", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "recon_scheduled_pending", "legendFormat": "{{tenant}} scheduled_pending", "refId": "B" }
+      ]
     }
   ]
 }

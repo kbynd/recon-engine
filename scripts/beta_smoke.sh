@@ -104,14 +104,41 @@ code=$(http_code -X POST "${BASE_URL}/v1/tenants/${TENANT_A}/reconcile" \
 [[ "$code" == "200" ]] || fail "reconcile returned ${code}: $(cat /tmp/beta_smoke_body.txt)"
 pass "9. Blocking proofs P2/P4/P5 passed (200 OK)"
 
-# 10. Prometheus /metrics scrape
+# 10. Prometheus /metrics scrape (incl. outbox & scheduled lag gauges)
 code=$(http_code "${BASE_URL}/metrics")
 [[ "$code" == "200" ]] || fail "GET /metrics returned ${code}"
 grep -q "recon_commands_total" /tmp/beta_smoke_body.txt || fail "missing recon_commands_total in /metrics"
 grep -q "recon_tenants_active" /tmp/beta_smoke_body.txt || fail "missing recon_tenants_active in /metrics"
-pass "10. Prometheus /metrics scrape verified"
+grep -q "recon_outbox_unpublished" /tmp/beta_smoke_body.txt || fail "missing recon_outbox_unpublished in /metrics"
+grep -q "recon_scheduled_pending" /tmp/beta_smoke_body.txt || fail "missing recon_scheduled_pending in /metrics"
+pass "10. Prometheus /metrics scrape verified (commands, tenants, outbox & scheduler lag)"
 
-# 11. Admin audit log & API key revocation
+# 11. Option B SAFE validation & BREAKING change 409 Conflict guard
+code=$(http_code "${BASE_URL}/v1/tenants/${TENANT_A}/admin/configs/active" -H "Authorization: Bearer ${ADMIN_KEY}")
+[[ "$code" == "200" ]] || fail "GET admin/configs/active returned ${code}"
+python3 - <<'PYEOF'
+import json, re
+d = json.load(open("/tmp/beta_smoke_body.txt"))
+src = d["cue_source"]
+safe_src = src.replace('GB: { currency: "GBP", tax_tier: "2000", tax_type: "VAT" }',
+                       'GB: { currency: "GBP", tax_tier: "2000", tax_type: "VAT" }\n\t\tES: { currency: "EUR", tax_tier: "2100", tax_type: "VAT" }', 1)
+assert safe_src != src, "failed to patch safe_src"
+breaking_src = re.sub(r'(INR:\s*\{\s*code:\s*)700\b', r'\g<1>701', src, count=1)
+assert breaking_src != src, "failed to patch breaking_src"
+json.dump({"cue_source": safe_src}, open("/tmp/beta_safe_cfg.json", "w"))
+json.dump({"cue_source": breaking_src}, open("/tmp/beta_breaking_cfg.json", "w"))
+PYEOF
+code=$(http_code -X POST "${BASE_URL}/v1/tenants/${TENANT_A}/admin/configs/validate" \
+  -H "Authorization: Bearer ${ADMIN_KEY}" -H "Content-Type: application/json" --data @/tmp/beta_safe_cfg.json)
+[[ "$code" == "200" ]] || fail "Option B SAFE validate returned ${code}: $(cat /tmp/beta_smoke_body.txt)"
+python3 -c 'import json; d=json.load(open("/tmp/beta_smoke_body.txt")); assert d["valid"] is True and d["has_breaking"] is False'
+code=$(http_code -X POST "${BASE_URL}/v1/tenants/${TENANT_A}/admin/configs/activate" \
+  -H "Authorization: Bearer ${ADMIN_KEY}" -H "Content-Type: application/json" --data @/tmp/beta_breaking_cfg.json)
+[[ "$code" == "409" ]] || fail "Option B BREAKING activate should return 409 Conflict, got ${code}"
+rm -f /tmp/beta_safe_cfg.json /tmp/beta_breaking_cfg.json
+pass "11. Option B SAFE validation (200) & BREAKING guard (409 Conflict) verified"
+
+# 12. Admin audit log & immediate API key revocation
 code=$(http_code "${BASE_URL}/v1/admin/audit?limit=10" -H "Authorization: Bearer ${ADMIN_KEY}")
 [[ "$code" == "200" ]] || fail "GET /v1/admin/audit returned ${code}"
 code=$(http_code -X DELETE "${BASE_URL}/v1/admin/tenants/${TENANT_A}/keys/${KEY_ID}" \
@@ -119,7 +146,26 @@ code=$(http_code -X DELETE "${BASE_URL}/v1/admin/tenants/${TENANT_A}/keys/${KEY_
 [[ "$code" == "200" ]] || fail "revoke key returned ${code}"
 code=$(http_code "${BASE_URL}/v1/tenants/${TENANT_A}/commands" -H "Authorization: Bearer ${API_KEY}")
 [[ "$code" == "401" ]] || fail "revoked key should return 401, got ${code}"
-pass "11. Audit log & immediate key revocation verified"
+pass "12. Audit log & immediate key revocation verified"
+
+# 13. Optional Travel Domain Adapter end-to-end check (when ADAPTER_URL is set)
+if [[ -n "${ADAPTER_URL:-}" ]]; then
+  code=$(http_code "${ADAPTER_URL}/healthz")
+  [[ "$code" == "200" ]] || fail "travel-adapter /healthz returned ${code}"
+  code=$(http_code -X POST "${ADAPTER_URL}/travel/vendors" -H "Content-Type: application/json" \
+    -d '{"vendor_id":"V-ADAPT-SMOKE","name":"Smoke Resort","vendor_currency":"INR"}')
+  [[ "$code" == "200" ]] || fail "travel-adapter create vendor returned ${code}: $(cat /tmp/beta_smoke_body.txt)"
+  code=$(http_code -X POST "${ADAPTER_URL}/travel/contracts" -H "Content-Type: application/json" \
+    -d '{"contract_id":"C-ADAPT-SMOKE","vendor_id":"V-ADAPT-SMOKE","effective_from":"2026-01-01","effective_to":"2026-12-31"}')
+  [[ "$code" == "200" ]] || fail "travel-adapter create contract returned ${code}: $(cat /tmp/beta_smoke_body.txt)"
+  code=$(http_code -X POST "${ADAPTER_URL}/travel/rate-plans" -H "Content-Type: application/json" \
+    -d '{"rate_plan_id":"RP-ADAPT-SMOKE","contract_id":"C-ADAPT-SMOKE","vendor_id":"V-ADAPT-SMOKE","hotel_code":"H-ADAPT","room_type_code":"DLX","valid_from":"2026-01-01","valid_to":"2026-12-31","stay_window_start":"2026-01-01","stay_window_end":"2026-12-31","vendor_cost_per_room":80000,"markup_amount":20000,"tax_rate_bps":1800,"vendor_currency":"INR"}')
+  [[ "$code" == "200" ]] || fail "travel-adapter create rate-plan returned ${code}: $(cat /tmp/beta_smoke_body.txt)"
+  code=$(http_code -X POST "${ADAPTER_URL}/travel/bookings/pay" -H "Content-Type: application/json" \
+    -d "{\"booking_ref\":\"BK-ADAPT-${EV_BASE}\",\"legal_market\":\"IN\",\"vendor_id\":\"V-ADAPT-SMOKE\",\"hotel_code\":\"H-ADAPT\",\"room_type\":\"DLX\",\"booking_date\":\"2026-12-01\",\"stay_date\":\"2026-12-01\",\"rooms\":1,\"correlated_event_id\":${EV2}}")
+  [[ "$code" == "200" ]] || fail "travel-adapter bookings/pay returned ${code}: $(cat /tmp/beta_smoke_body.txt)"
+  pass "13. Travel Adapter -> recon-engine authenticated booking enrichment verified"
+fi
 
 rm -f /tmp/beta_smoke_body.txt
-echo "=== ALL 11 BETA SMOKE GATES PASSED ==="
+echo "=== ALL BETA SMOKE GATES PASSED ==="

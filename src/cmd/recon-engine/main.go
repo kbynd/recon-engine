@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,6 +53,7 @@ func main() {
 	defaultID     := flag.String("tenant-id", "travel", "tenant ID for --config")
 	listenAddr    := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	adminKey      := flag.String("admin-key", os.Getenv("RECON_ADMIN_KEY"), "Admin API bearer token (enables admin + per-tenant API key auth)")
+	devNoAuth     := flag.Bool("dev-no-auth", false, "explicitly allow running without --admin-key against real DB/TB (local dev only)")
 	tbAddr        := flag.String("tb-addr", "", "existing TigerBeetle address (optional)")
 	tbDataDir     := flag.String("tb-data", "", "embedded TigerBeetle data directory (optional)")
 	useSim        := flag.Bool("sim", false, "use in-memory TigerBeetle simulator (for local dev/testing)")
@@ -71,6 +73,13 @@ func main() {
 	logFormat     := flag.String("log-format", "json", "structured request log format: json | text | off")
 	enablePprof   := flag.Bool("pprof", false, "expose /debug/pprof/* endpoints for load profiling")
 	flag.Parse()
+
+	// Fail-closed security guard: require --admin-key / RECON_ADMIN_KEY whenever
+	// running with real persistence (--db) or real TigerBeetle (--tb-addr / --tb-data)
+	// unless --dev-no-auth is explicitly passed for local dev/load testing.
+	if strings.TrimSpace(*adminKey) == "" && !*devNoAuth && (!*useSim || *dbDSN != "") {
+		log.Fatal("recon-engine: refusing to start with real TigerBeetle/Postgres without --admin-key or RECON_ADMIN_KEY (pass --dev-no-auth explicitly to disable auth in local dev)")
+	}
 
 	// 1. Connect shared RawBatchBackend (Simulator, external TB, or embedded TB).
 	var rawBackend executor.RawBatchBackend
@@ -258,9 +267,56 @@ func main() {
 		log.Printf("recon-engine: authentication DISABLED (pass --admin-key or RECON_ADMIN_KEY to enforce)")
 	}
 
+	// Periodically refresh outbox & scheduled TTL lag counts in the background
+	// so Prometheus /metrics scrapes stay O(1) and never block on Postgres.
+	type lagCounter interface {
+		CountUnpublishedOutbox(ctx context.Context) (int64, error)
+		CountPendingScheduledActions(ctx context.Context) (int64, error)
+	}
+	type lagEntry struct {
+		outbox    int64
+		scheduled int64
+	}
+	var lagMu sync.RWMutex
+	lagCache := make(map[string]lagEntry)
+	refreshLag := func() {
+		qCtx, qCancel := context.WithTimeout(ctx, 2*time.Second)
+		defer qCancel()
+		next := make(map[string]lagEntry)
+		for _, sum := range reg.List() {
+			rt, ok := reg.Get(sum.TenantID)
+			if !ok {
+				continue
+			}
+			if lc, ok := rt.Exec.Repo().(lagCounter); ok {
+				ob, _ := lc.CountUnpublishedOutbox(qCtx)
+				sc, _ := lc.CountPendingScheduledActions(qCtx)
+				next[rt.ID] = lagEntry{outbox: ob, scheduled: sc}
+			}
+		}
+		lagMu.Lock()
+		lagCache = next
+		lagMu.Unlock()
+	}
+	refreshLag()
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				refreshLag()
+			}
+		}
+	}()
+
 	promMetrics := metrics.New(func() []metrics.TenantSnapshot {
 		sums := reg.List()
 		out := make([]metrics.TenantSnapshot, 0, len(sums))
+		lagMu.RLock()
+		defer lagMu.RUnlock()
 		for _, sum := range sums {
 			rt, ok := reg.Get(sum.TenantID)
 			if !ok {
@@ -271,10 +327,13 @@ func main() {
 				st := mb.Stats()
 				bs = &st
 			}
+			lag := lagCache[rt.ID]
 			out = append(out, metrics.TenantSnapshot{
-				TenantID:   rt.ID,
-				ExecStats:  rt.Exec.Stats(),
-				BatchStats: bs,
+				TenantID:          rt.ID,
+				ExecStats:         rt.Exec.Stats(),
+				BatchStats:        bs,
+				OutboxUnpublished: lag.outbox,
+				ScheduledPending:  lag.scheduled,
 			})
 		}
 		return out

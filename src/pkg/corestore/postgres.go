@@ -350,6 +350,22 @@ func (s *PostgresStore) MarkOutboxPublished(ctx context.Context, ids []int64) er
 	return err
 }
 
+// CountUnpublishedOutbox returns the number of unpublished CDC outbox rows for this tenant.
+func (s *PostgresStore) CountUnpublishedOutbox(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM tb_cdc_outbox WHERE tenant_id = $1 AND published = false`, s.tenantID).Scan(&n)
+	return n, err
+}
+
+// CountPendingScheduledActions returns the number of PENDING TTL jobs for this tenant.
+func (s *PostgresStore) CountPendingScheduledActions(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM scheduled_actions WHERE tenant_id = $1 AND status = 'PENDING'`, s.tenantID).Scan(&n)
+	return n, err
+}
+
 // ListDueScheduledActions atomically claims due PENDING actions using
 // FOR UPDATE SKIP LOCKED with a 30-second lease so multiple recon-engine
 // replicas never double-fire the same scheduled action.

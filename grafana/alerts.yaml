@@ -34,6 +34,15 @@ groups:
         annotations:
           summary: "TigerBeetle average batch flush exceeded 250ms ({{ $value }}s)"
 
+      - alert: ReconOutboxLagHigh
+        expr: recon_outbox_unpublished > 5000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CDC outbox lag high on tenant {{ $labels.tenant }} ({{ $value }} unpublished rows)"
+          description: "tb_cdc_outbox has more than 5,000 unpublished rows for 5m; check NATS OutboxRelay or downstream consumer."
+
       - alert: ReconGoroutineLeakSuspected
         expr: go_goroutines > 5000
         for: 10m

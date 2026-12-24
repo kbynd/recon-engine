@@ -17,26 +17,28 @@ Services exposed:
 - **Prometheus:** `http://localhost:9090` (alert rules from `grafana/alerts.yaml`)
 - **Grafana:** `http://localhost:3001` (`admin`/`admin`, dashboard in `grafana/dashboard.json`)
 
-### Option B — Local Binaries (macOS / Linux)
+### Option B — Full Local Beta Stack (macOS / Linux, Zero Docker)
 ```bash
-cd src
-go run -ldflags="-extldflags=-Wl,-ld_classic" ./cmd/recon-engine \
-  --tenant=travel-in:../configs/travel \
-  --tenant=travel-eu:../configs/travel \
-  --tb-data=/var/lib/recon/tb \
-  --db="postgres://recon:pass@127.0.0.1:5432/recon?sslmode=disable" \
-  --db-max-conns=64 \
-  --nats="nats://127.0.0.1:4222" \
-  --admin-key="$RECON_ADMIN_KEY" \
-  --tb-batch=true --tb-batch-max=8188 --tb-batch-window=2ms \
-  --log-format=json --listen=0.0.0.0:8080
+# Terminal 1 — boots Postgres + NATS JetStream + real TigerBeetle + recon-engine (auth ON) + travel-adapter:
+./scripts/start_beta_local.sh
+
+# Terminal 2 — boots Prometheus + auto-provisioned Grafana (use PROM_PORT=9091 if :9090 is occupied):
+./scripts/start_soak_obs.sh
+
+# Terminal 3 — run the 13-gate Beta Smoke check (includes Travel Adapter & Option B 409 guard):
+BASE_URL=http://127.0.0.1:8080 ADAPTER_URL=http://127.0.0.1:8090 ADMIN_KEY=beta-local-admin ./scripts/beta_smoke.sh
+
+# Or run a 15-minute full-durability soak test:
+API_KEY=beta-local-admin WAVES=15 WAVE_DURATION=60s WORKERS=128 ./scripts/run_soak.sh
 ```
 
-Run the automated 11-gate smoke test immediately after boot:
-```bash
-chmod +x scripts/beta_smoke.sh
-BASE_URL=http://127.0.0.1:8080 ADMIN_KEY="$RECON_ADMIN_KEY" ./scripts/beta_smoke.sh
-```
+> **Fail-Closed Auth Guard:** Starting `recon-engine` against real Postgres (`--db`) or real TigerBeetle (`--tb-addr`/`--tb-data`) without `--admin-key` / `RECON_ADMIN_KEY` is refused by default; pass `--dev-no-auth` only for isolated local benchmarks.
+
+### Key Prometheus Lag & Health Metrics (`/metrics`)
+- `recon_commands_total{tenant,command,outcome}`, `recon_command_transfers_total{tenant,command}`
+- `recon_http_request_duration_seconds{tenant,handler}` (panel split between `/commands/` and `/reconcile`)
+- `recon_outbox_unpublished{tenant}` & `recon_scheduled_pending{tenant}` (alerted by `ReconOutboxLagHigh`)
+- `recon_proof_runs_total{tenant,proof,passed}` (alerted by `ReconBlockingProofFailed`)
 
 ---
 
