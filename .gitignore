@@ -1,0 +1,25 @@
+# OS & editor files
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Local agent settings
+.claude/settings.local.json
+
+# Build outputs & binaries
+bin/
+src/recon-ctl
+src/recon-engine
+src/recon-load
+adapters/travel/travel-adapter
+*.test
+*.out
+
+# Local TigerBeetle / Postgres / NATS runtime data
+*.tigerbeetle
+data/
+pgdata/
+natsdata/
+*.log

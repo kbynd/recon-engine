@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Recon Engine — Multi-Tenant Ledger Configurator</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #131a26;
+    --panel-2: #192233;
+    --border: #253147;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #4f8cff;
+    --green: #2dd4bf;
+    --red: #f87171;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.5; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .brand h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px;
+    font-size: 12px; font-family: var(--mono); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .pill.ok { color: var(--green); border-color: rgba(45,212,191,.35); background: rgba(45,212,191,.08); }
+  .pill.warn { color: var(--amber); border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.08); }
+  .pill.err { color: var(--red); border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.08); }
+  .pill.accent { color: var(--accent); border-color: rgba(79,140,255,.35); background: rgba(79,140,255,.1); }
+
+  nav {
+    display: flex; gap: 4px; padding: 10px 24px 0; background: var(--panel);
+    border-bottom: 1px solid var(--border); overflow-x: auto;
+  }
+  nav button {
+    background: transparent; border: none; color: var(--muted); padding: 10px 16px;
+    cursor: pointer; font-size: 13px; font-weight: 500; border-bottom: 2px solid transparent; white-space: nowrap;
+  }
+  nav button:hover { color: var(--text); }
+  nav button.active { color: var(--text); border-bottom-color: var(--accent); }
+
+  main { padding: 24px; max-width: 1440px; margin: 0 auto; }
+  .tab { display: none; }
+  .tab.active { display: block; }
+  .grid { display: grid; gap: 16px; }
+  .grid-2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .grid-4 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .card h3 { margin: 14px 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; background: var(--panel-2); }
+  tr:hover td { background: rgba(255,255,255,0.015); }
+
+  .btn {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 13px; font-size: 13px; font-weight: 500; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.success { background: rgba(45,212,191,.15); border-color: rgba(45,212,191,.45); color: var(--green); }
+
+  input, select, textarea {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 10px; font-family: var(--mono); font-size: 13px;
+  }
+  textarea.cue-editor { width: 100%; min-height: 440px; line-height: 1.45; resize: vertical; }
+  textarea.cmd-body { width: 100%; min-height: 150px; line-height: 1.4; resize: vertical; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+  .leg-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 7px 10px; background: var(--panel-2); border-radius: 6px; margin-bottom: 6px;
+    font-family: var(--mono); font-size: 12px;
+  }
+  .arrow { color: var(--accent); font-weight: 700; }
+  pre.out {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
+    padding: 12px; overflow-x: auto; font-family: var(--mono); font-size: 12px; max-height: 360px; margin: 10px 0 0;
+  }
+  .stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .stat .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+  .stat .value { font-size: 22px; font-weight: 600; font-family: var(--mono); margin-top: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Recon Engine</h1>
+    <label class="muted" for="tenant-select">Tenant:</label>
+    <select id="tenant-select" onchange="switchTenant()"></select>
+    <span id="hdr-spec" class="pill accent">loading…</span>
+    <span id="hdr-hash" class="pill">hash: —</span>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;">
+    <a id="openapi-link" class="btn" href="#" target="_blank">OpenAPI 3.1 JSON</a>
+    <button class="btn" onclick="refreshAll()">Refresh</button>
+  </div>
+</header>
+
+<nav>
+  <button class="active" data-tab="tables">Domain Tables</button>
+  <button data-tab="commands">Commands &amp; API</button>
+  <button data-tab="accounts">Ledgers &amp; Accounts</button>
+  <button data-tab="flows">Flows &amp; Rules</button>
+  <button data-tab="proofs">Proofs &amp; Recon</button>
+  <button data-tab="editor">CUE Editor &amp; Simulator</button>
+  <button data-tab="versions">Versions &amp; Tenants</button>
+</nav>
+
+<main>
+  <!-- 1. DOMAIN TABLES -->
+  <section id="tab-tables" class="tab active">
+    <div id="summary-stats" class="grid grid-4" style="margin-bottom:18px;"></div>
+    <div id="tables-container"></div>
+  </section>
+
+  <!-- 2. BUSINESS COMMANDS & API EXPLORER -->
+  <section id="tab-commands" class="tab">
+    <div class="card">
+      <h2>
+        <span>Business Command Playground</span>
+        <span class="muted">Every CUE flow is exposed as <code>POST /v1/tenants/{tenant}/commands/{flow}</code></span>
+      </h2>
+      <div class="toolbar">
+        <select id="cmd-select" onchange="selectCommand()"></select>
+        <label class="muted">X-Event-Id:</label>
+        <input id="cmd-event-id" type="number" value="10001" style="width:120px;" />
+        <button class="btn primary" onclick="executeSelectedCommand()">Execute Command</button>
+        <button class="btn" onclick="toggleSchema()">Toggle JSON Schema</button>
+      </div>
+      <div id="cmd-meta" class="muted" style="margin-bottom:10px;"></div>
+      <textarea id="cmd-payload" class="cmd-body" spellcheck="false"></textarea>
+      <pre id="cmd-schema" class="out" style="display:none;"></pre>
+      <pre id="cmd-response" class="out" style="display:none;"></pre>
+    </div>
+    <div class="card">
+      <h2>All Tenant Business Commands</h2>
+      <div style="overflow-x:auto;">
+        <table id="commands-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Opcode</th>
+              <th>Endpoint</th>
+              <th>Rules / Guarantees</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. LEDGERS & ACCOUNTS -->
+  <section id="tab-accounts" class="tab">
+    <div class="card">
+      <h2>Ledgers</h2>
+      <div id="ledgers-grid" class="grid grid-4"></div>
+    </div>
+    <div class="card">
+      <h2><span>Account Taxonomy &amp; Derived Views</span><span class="muted">TB balances + CEL read formulas</span></h2>
+      <div style="overflow-x:auto;">
+        <table id="accounts-table">
+          <thead>
+            <tr>
+              <th>Account</th><th>Code</th><th>Ledger</th><th>Deterministic Key Parts</th><th>TB Flags</th><th>Derived Views (CEL)</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Live Account Balance Lookup</h2>
+      <div class="toolbar">
+        <select id="q-account" onchange="renderAccountQueryInputs()"></select>
+        <div id="q-params" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+        <button class="btn primary" onclick="runAccountQuery()">Query TB Views</button>
+      </div>
+      <pre id="q-output" class="out" style="display:none;"></pre>
+    </div>
+  </section>
+
+  <!-- 4. FLOWS & RULES -->
+  <section id="tab-flows" class="tab">
+    <div id="flows-container" class="grid grid-2"></div>
+  </section>
+
+  <!-- 5. PROOFS & RECON -->
+  <section id="tab-proofs" class="tab">
+    <div class="card">
+      <h2>
+        <span>Configured Proofs (P2 / P4 / P5)</span>
+        <button class="btn primary" onclick="runLiveRecon()">Run Live Reconciliation Session</button>
+      </h2>
+      <div id="proofs-container"></div>
+      <pre id="recon-output" class="out" style="display:none;"></pre>
+    </div>
+  </section>
+
+  <!-- 6. CUE EDITOR & SIMULATOR -->
+  <section id="tab-editor" class="tab">
+    <div class="card">
+      <h2><span>CUE Specification Editor (Option B)</span><span class="muted">Tenant-isolated hot-swap</span></h2>
+      <div class="toolbar">
+        <button class="btn" onclick="validateEditor()">Validate &amp; Diff</button>
+        <button class="btn success" onclick="simulateEditor()">Simulate Scenarios (Ephemeral TB)</button>
+        <button class="btn" onclick="saveDraftEditor()">Save Draft</button>
+        <button class="btn primary" onclick="activateEditor(false)">Activate Live</button>
+      </div>
+      <textarea id="cue-editor" class="cue-editor" spellcheck="false"></textarea>
+      <div id="editor-result" style="margin-top:14px;"></div>
+    </div>
+  </section>
+
+  <!-- 7. VERSION HISTORY & ONBOARD TENANT -->
+  <section id="tab-versions" class="tab">
+    <div class="card">
+      <h2>Onboard New Tenant (Live, Zero Restart)</h2>
+      <div class="toolbar">
+        <input id="new-tenant-id" placeholder="tenant-id (e.g. acme-travel)" style="width:240px;" />
+        <button class="btn primary" onclick="onboardTenant()">Onboard Using Current Editor CUE</button>
+      </div>
+      <pre id="onboard-output" class="out" style="display:none;"></pre>
+    </div>
+    <div class="card">
+      <h2>Config Version History</h2>
+      <div style="overflow-x:auto;">
+        <table id="versions-table">
+          <thead>
+            <tr><th>ID</th><th>Version</th><th>Status</th><th>Content Hash</th><th>Created</th><th>Action</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+let currentTenant = null;
+let multiTenant = false;
+let activeData = null;
+let commandsList = [];
+
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function tPrefix() {
+  return multiTenant && currentTenant ? `/v1/tenants/${encodeURIComponent(currentTenant)}` : '/v1';
+}
+
+async function api(method, path, body, extraHeaders) {
+  const opts = { method, headers: Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {}) };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const resp = await fetch(path, opts);
+  const data = await resp.json().catch(() => ({}));
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+async function initTenants() {
+  const res = await api('GET', '/v1/tenants');
+  const sel = document.getElementById('tenant-select');
+  if (res.ok && Array.isArray(res.data.tenants) && res.data.tenants.length > 0) {
+    multiTenant = true;
+    const prev = currentTenant;
+    sel.innerHTML = res.data.tenants.map(t =>
+      `<option value="${esc(t.tenant_id)}">${esc(t.tenant_id)} (${esc(t.spec_name)} v${esc(t.spec_version)})</option>`
+    ).join('');
+    currentTenant = (prev && res.data.tenants.some(t => t.tenant_id === prev)) ? prev : res.data.tenants[0].tenant_id;
+    sel.value = currentTenant;
+  } else {
+    multiTenant = false;
+    currentTenant = 'default';
+    sel.innerHTML = `<option value="default">default</option>`;
+  }
+}
+
+async function switchTenant() {
+  currentTenant = document.getElementById('tenant-select').value;
+  await loadTenantData();
+}
+
+async function refreshAll() {
+  await initTenants();
+  await loadTenantData();
+}
+
+async function loadTenantData() {
+  const base = tPrefix();
+  const res = await api('GET', base + '/admin/configs/active');
+  if (!res.ok) return;
+  activeData = res.data;
+  const sp = activeData.spec;
+
+  document.getElementById('hdr-spec').textContent = `${sp.name} v${sp.version}`;
+  document.getElementById('hdr-hash').textContent = `hash: ${(activeData.content_hash || '').slice(0, 12)}`;
+  document.getElementById('cue-editor').value = activeData.cue_source || '';
+  document.getElementById('openapi-link').href = multiTenant ? `${base}/openapi.json` : '/v1/spec';
+
+  renderSummary(sp);
+  renderDomainTables(sp);
+  renderLedgersAndAccounts(sp);
+  renderFlows(sp);
+  renderProofs(sp);
+  await loadCommands();
+  await refreshVersions();
+}
+
+async function loadCommands() {
+  if (!multiTenant) {
+    commandsList = [];
+    return;
+  }
+  const res = await api('GET', tPrefix() + '/commands');
+  if (!res.ok) return;
+  commandsList = res.data.commands || [];
+
+  const sel = document.getElementById('cmd-select');
+  sel.innerHTML = commandsList.map(c => `<option value="${esc(c.name)}">${esc(c.name)} (opcode ${c.opcode})</option>`).join('');
+
+  const tbody = document.querySelector('#commands-table tbody');
+  tbody.innerHTML = commandsList.map(c => {
+    const badges = [
+      c.linked || c.linked_all ? `<span class="pill accent">${c.linked_all ? 'linked_all' : 'linked'}</span>` : '',
+      c.for_each ? `<span class="pill">for_each:${esc(c.for_each)}</span>` : '',
+      c.scheduled_follow_up ? `<span class="pill warn">TTL ${esc(c.scheduled_follow_up)}</span>` : '',
+      ...(c.pre_checks || []).map(() => `<span class="pill ok">pre-check</span>`),
+      ...(c.post_checks || []).map(() => `<span class="pill ok">post-check</span>`),
+    ].filter(Boolean).join(' ');
+    return `
+      <tr>
+        <td><strong>${esc(c.name)}</strong><div class="muted" style="font-size:12px;">${esc(c.description || '')}</div></td>
+        <td class="mono">${c.opcode}</td>
+        <td class="mono" style="color:var(--accent)">POST ${esc(c.path)}</td>
+        <td>${badges || '<span class="muted">—</span>'}</td>
+        <td><button class="btn" onclick="pickCommand('${esc(c.name)}')">Try</button></td>
+      </tr>
+    `;
+  }).join('');
+
+  selectCommand();
+}
+
+function pickCommand(name) {
+  document.getElementById('cmd-select').value = name;
+  selectCommand();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function selectCommand() {
+  const name = document.getElementById('cmd-select').value;
+  const cmd = commandsList.find(c => c.name === name);
+  if (!cmd) return;
+  document.getElementById('cmd-meta').innerHTML =
+    `<span class="mono" style="color:var(--accent)">POST ${esc(cmd.path)}</span> — ${esc(cmd.description || '')}`;
+  document.getElementById('cmd-payload').value = JSON.stringify(cmd.example_payload || {}, null, 2);
+  document.getElementById('cmd-schema').textContent = JSON.stringify(cmd.input_schema || {}, null, 2);
+  document.getElementById('cmd-response').style.display = 'none';
+}
+
+function toggleSchema() {
+  const el = document.getElementById('cmd-schema');
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+
+async function executeSelectedCommand() {
+  const name = document.getElementById('cmd-select').value;
+  const cmd = commandsList.find(c => c.name === name);
+  if (!cmd) return;
+  const evIdEl = document.getElementById('cmd-event-id');
+  const eventID = evIdEl.value;
+  let payload;
+  try {
+    payload = JSON.parse(document.getElementById('cmd-payload').value);
+  } catch (e) {
+    const out = document.getElementById('cmd-response');
+    out.style.display = 'block';
+    out.textContent = 'Invalid JSON: ' + e.message;
+    return;
+  }
+  const res = await api('POST', cmd.path, payload, { 'X-Event-Id': String(eventID) });
+  const out = document.getElementById('cmd-response');
+  out.style.display = 'block';
+  out.textContent = `HTTP ${res.status}\n` + JSON.stringify(res.data, null, 2);
+  if (res.ok) evIdEl.value = String(Number(eventID) + 1);
+}
+
+function renderSummary(sp) {
+  const stats = [
+    ['Domain Tables', Object.keys(sp.tables || {}).length],
+    ['Business Commands', Object.keys(sp.flows || {}).length],
+    ['Ledgers', Object.keys(sp.ledgers || {}).length],
+    ['Accounts', Object.keys(sp.accounts || {}).length],
+    ['Proofs', Object.keys(sp.proofs || {}).length],
+    ['Scenarios', Object.keys(sp.scenarios || {}).length],
+  ];
+  document.getElementById('summary-stats').innerHTML = stats.map(([k, v]) => `
+    <div class="stat"><div class="label">${esc(k)}</div><div class="value">${v}</div></div>
+  `).join('');
+}
+
+function renderDomainTables(sp) {
+  const container = document.getElementById('tables-container');
+  const tables = sp.tables || {};
+  const names = Object.keys(tables).sort();
+  if (names.length === 0) {
+    container.innerHTML = `<div class="card"><h2>Domain Tables</h2><p class="muted">No declarative reference tables defined in this tenant's CUE spec.</p></div>`;
+    return;
+  }
+  container.innerHTML = names.map(tName => {
+    const rows = tables[tName] || {};
+    const keys = Object.keys(rows).sort();
+    const colSet = new Set();
+    keys.forEach(k => Object.keys(rows[k] || {}).forEach(c => colSet.add(c)));
+    const cols = Array.from(colSet).sort();
+    return `
+      <div class="card">
+        <h2><span>Table: <span class="mono" style="color:var(--accent)">${esc(tName)}</span></span><span class="pill ok">${keys.length} entries</span></h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Key</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>CEL Lookup Usage</th></tr></thead>
+            <tbody>
+              ${keys.map(k => `
+                <tr>
+                  <td class="mono" style="font-weight:600;color:var(--green)">${esc(k)}</td>
+                  ${cols.map(c => `<td class="mono">${esc(rows[k][c] ?? '')}</td>`).join('')}
+                  <td class="mono muted">lookup('${esc(tName)}', '${esc(k)}', '${esc(cols[0] || '')}')</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderLedgersAndAccounts(sp) {
+  const lNames = Object.keys(sp.ledgers || {}).sort();
+  document.getElementById('ledgers-grid').innerHTML = lNames.map(n => {
+    const l = sp.ledgers[n];
+    return `<div class="stat"><div class="label">${esc(n)} <span class="pill" style="float:right">code ${l.code}</span></div><div class="value" style="font-size:16px;margin-top:8px;">unit: ${esc(l.unit)}</div><div class="muted" style="margin-top:4px;font-size:12px;">${esc(l.description || '')}</div></div>`;
+  }).join('');
+
+  const aNames = Object.keys(sp.accounts || {}).sort();
+  const tbody = document.querySelector('#accounts-table tbody');
+  tbody.innerHTML = aNames.map(n => {
+    const a = sp.accounts[n];
+    const ledger = a.ledger ? `<span class="pill">${esc(a.ledger)}</span>` : `<span class="pill accent">$${esc(a.ledger_from)}</span>`;
+    const keys = [a.prefix, ...(a.key || [])].map(k => `<code>${esc(k)}</code>`).join(' | ');
+    const flags = (a.flags || []).map(f => `<span class="pill warn">${esc(f)}</span>`).join(' ');
+    const views = Object.entries(a.views || {}).map(([vn, expr]) =>
+      `<div><strong style="color:var(--green)">${esc(vn)}</strong> = <span class="muted">${esc(expr)}</span></div>`
+    ).join('');
+    return `<tr><td><strong>${esc(n)}</strong><div class="muted" style="font-size:12px;">${esc(a.description || '')}</div></td><td class="mono">${a.code}</td><td>${ledger}</td><td class="mono">${keys}</td><td>${flags || '<span class="muted">—</span>'}</td><td class="mono">${views || '<span class="muted">—</span>'}</td></tr>`;
+  }).join('');
+
+  const sel = document.getElementById('q-account');
+  sel.innerHTML = aNames.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  renderAccountQueryInputs();
+}
+
+function renderAccountQueryInputs() {
+  const sp = activeData?.spec;
+  if (!sp) return;
+  const name = document.getElementById('q-account').value;
+  const acc = sp.accounts[name];
+  if (!acc) return;
+  const params = new Set(acc.key || []);
+  if (acc.ledger_from) params.add(acc.ledger_from);
+  document.getElementById('q-params').innerHTML = Array.from(params).map(p => `<input data-param="${esc(p)}" placeholder="${esc(p)}" />`).join('');
+}
+
+async function runAccountQuery() {
+  const name = document.getElementById('q-account').value;
+  const qs = new URLSearchParams();
+  document.querySelectorAll('#q-params input').forEach(inp => { if (inp.value) qs.set(inp.dataset.param, inp.value); });
+  const res = await api('GET', `${tPrefix()}/accounts/${encodeURIComponent(name)}?${qs.toString()}`);
+  const out = document.getElementById('q-output');
+  out.style.display = 'block';
+  out.textContent = JSON.stringify(res.data, null, 2);
+}
+
+function renderFlows(sp) {
+  const names = Object.keys(sp.flows || {}).sort();
+  document.getElementById('flows-container').innerHTML = names.map(n => {
+    const f = sp.flows[n];
+    const badges = [
+      `<span class="pill">opcode ${f.opcode}</span>`,
+      f.linked_all ? `<span class="pill accent">linked_all</span>` : (f.linked ? `<span class="pill accent">linked</span>` : ''),
+      f.for_each ? `<span class="pill">for_each: ${esc(f.for_each)}</span>` : '',
+      f.on_commit?.schedule ? `<span class="pill warn">TTL ${esc(f.on_commit.schedule.after)} -> ${esc(f.on_commit.schedule.emit)}</span>` : '',
+    ].filter(Boolean).join(' ');
+    const legs = (f.transfers || []).map(t => {
+      const mode = t.mode || 'standard';
+      const when = t.when ? `<span class="pill warn">when: ${esc(t.when)}</span>` : '';
+      if (mode === 'post_pending' || mode === 'void_pending') {
+        return `<div class="leg-row"><span class="pill">${esc(mode)}</span> <strong>${esc(t.leg)}</strong> pending_leg=${esc(t.pending_leg)} code=${t.code} ${when}</div>`;
+      }
+      return `<div class="leg-row"><span class="pill">${esc(mode)}</span> <strong>${esc(t.leg)}</strong> (${t.code}): ${esc(t.debit)} <span class="arrow">→</span> ${esc(t.credit)} <span class="muted">amt=${esc(t.amount)}</span> ${when}</div>`;
+    }).join('');
+    const pre = (f.pre_checks || []).map(c => `<div class="mono" style="color:var(--green)">✓ ${esc(c.name)}: ${esc(c.expr)}</div>`).join('');
+    const post = (f.post_checks || []).map(c => `<div class="mono" style="color:var(--purple)">★ ${esc(c.name)}: ${esc(c.expr)}</div>`).join('');
+    return `<div class="card"><h2><span>${esc(n)}</span><span>${badges}</span></h2><div class="muted" style="margin-bottom:10px;">${esc(f.description || '')}</div>${pre ? `<h3>Pre-Checks (CEL)</h3>${pre}` : ''}<h3>Transfers</h3>${legs}${post ? `<h3>Post-Checks (CEL)</h3>${post}` : ''}</div>`;
+  }).join('');
+}
+
+function renderProofs(sp) {
+  const names = Object.keys(sp.proofs || {}).sort();
+  document.getElementById('proofs-container').innerHTML = names.map(n => {
+    const p = sp.proofs[n];
+    return `<div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;background:var(--panel-2)"><div style="display:flex;justify-content:space-between;align-items:center;"><strong>${esc(n)}</strong><div><span class="pill">${esc(p.scope)}</span> <span class="pill ${p.blocking ? 'err' : 'warn'}">${p.blocking ? 'blocking (I8)' : 'advisory'}</span></div></div><div class="muted" style="margin:6px 0;">${esc(p.description || '')}</div>${(p.assertions || []).map(a => `<div class="mono" style="margin-top:4px;">• <strong>${esc(a.name)}</strong>: ${esc(a.expr)}</div>`).join('')}</div>`;
+  }).join('');
+}
+
+async function runLiveRecon() {
+  const ref = 'UI-RECON-' + Date.now();
+  const res = await api('POST', tPrefix() + '/reconcile', { session_ref: ref, scope: 'all', triggered_by: 'admin-ui' });
+  const out = document.getElementById('recon-output');
+  out.style.display = 'block';
+  out.textContent = JSON.stringify(res.data, null, 2);
+}
+
+async function validateEditor() {
+  const res = await api('POST', tPrefix() + '/admin/configs/validate', { cue_source: document.getElementById('cue-editor').value });
+  renderValidationOutput(res.data, 'Validation & Compatibility Diff');
+}
+
+async function simulateEditor() {
+  const res = await api('POST', tPrefix() + '/admin/configs/simulate', { cue_source: document.getElementById('cue-editor').value });
+  const el = document.getElementById('editor-result');
+  if (!res.data.valid) {
+    el.innerHTML = `<div class="pill err">COMPILE ERROR</div><pre class="out">${esc(res.data.error)}</pre>`;
+    return;
+  }
+  const rows = (res.data.scenarios || []).map(sc => `
+    <div class="leg-row">
+      <span class="pill ${sc.passed ? 'ok' : 'err'}">${sc.passed ? 'PASS' : 'FAIL'}</span>
+      <strong>${esc(sc.name)}</strong>
+      <span class="muted">${sc.steps} steps, ${(sc.proofs || []).length} proofs</span>
+      ${sc.error ? `<span style="color:var(--red)">${esc(sc.error)}</span>` : ''}
+    </div>
+  `).join('');
+  el.innerHTML = `<div style="margin-bottom:8px;"><span class="pill ${res.data.failed === 0 ? 'ok' : 'err'}">Simulation: ${res.data.passed} passed, ${res.data.failed} failed</span></div>${rows}`;
+}
+
+async function saveDraftEditor() {
+  const res = await api('POST', tPrefix() + '/admin/configs/draft', { cue_source: document.getElementById('cue-editor').value });
+  renderValidationOutput(res.data.validation || res.data, res.ok ? 'Saved Draft' : 'Draft Failed');
+  if (res.ok) await refreshVersions();
+}
+
+async function activateEditor(allowBreaking) {
+  const res = await api('POST', tPrefix() + '/admin/configs/activate', { cue_source: document.getElementById('cue-editor').value, allow_breaking: allowBreaking });
+  renderValidationOutput(res.data, res.ok ? 'Activated Live!' : 'Activation Blocked');
+  if (res.ok) await refreshAll();
+}
+
+function renderValidationOutput(v, title) {
+  const el = document.getElementById('editor-result');
+  if (!v.valid) {
+    el.innerHTML = `<div class="pill err">${esc(title)}: INVALID</div><pre class="out">${esc(v.error)}</pre>`;
+    return;
+  }
+  const changes = (v.diff?.changes || []).map(c => `<div class="leg-row"><span class="pill ${c.severity === 'BREAKING' ? 'err' : 'ok'}">${esc(c.severity)}</span> <strong>${esc(c.path)}</strong> <span class="muted">${esc(c.message)}</span></div>`).join('') || '<div class="muted">No diff against active config.</div>';
+  el.innerHTML = `<div style="margin-bottom:8px;display:flex;gap:8px;align-items:center;"><span class="pill ${v.has_breaking ? 'err' : 'ok'}">${esc(title)}</span><span class="pill">hash: ${(v.content_hash || '').slice(0, 12)}</span>${v.error ? `<span style="color:var(--red)">${esc(v.error)}</span>` : ''}</div>${changes}`;
+}
+
+async function onboardTenant() {
+  const tid = document.getElementById('new-tenant-id').value.trim();
+  const out = document.getElementById('onboard-output');
+  out.style.display = 'block';
+  if (!tid) { out.textContent = 'Enter a tenant-id (lowercase letters, digits, hyphens).'; return; }
+  const res = await api('POST', `/v1/admin/tenants/${encodeURIComponent(tid)}`, { cue_source: document.getElementById('cue-editor').value });
+  out.textContent = JSON.stringify(res.data, null, 2);
+  if (res.ok) {
+    currentTenant = tid;
+    await refreshAll();
+  }
+}
+
+async function refreshVersions() {
+  const res = await api('GET', tPrefix() + '/admin/configs/versions');
+  if (!res.ok) return;
+  const tbody = document.querySelector('#versions-table tbody');
+  tbody.innerHTML = (res.data.versions || []).map(v => {
+    const cls = v.status === 'ACTIVE' ? 'ok' : (v.status === 'DRAFT' ? 'accent' : '');
+    return `<tr><td class="mono">${v.id}</td><td class="mono">${esc(v.version)}</td><td><span class="pill ${cls}">${esc(v.status)}</span></td><td class="mono">${esc((v.content_hash || '').slice(0, 16))}</td><td class="mono muted">${esc(v.created_at || '')}</td><td><button class="btn" onclick='loadVersionIntoEditor(${JSON.stringify(v.cue_source || "")})'>Load in Editor</button></td></tr>`;
+  }).join('');
+}
+
+function loadVersionIntoEditor(src) {
+  document.getElementById('cue-editor').value = src;
+  document.querySelector('nav button[data-tab="editor"]').click();
+}
+
+refreshAll();
+</script>
+</body>
+</html>
