@@ -18,6 +18,7 @@ import (
 type LedgerBackend interface {
 	ApplyPlan(plan flows.Plan) error
 	LookupAccounts(ids []types.Uint128) ([]types.Account, error)
+	LookupTransfers(ids []types.Uint128) ([]types.Transfer, error)
 }
 
 // RawBatchBackend exposes TigerBeetle's native batch RPC primitives so
@@ -27,6 +28,7 @@ type RawBatchBackend interface {
 	CreateAccountsRaw(accounts []types.Account) ([]types.AccountEventResult, error)
 	CreateTransfersRaw(transfers []types.Transfer) ([]types.TransferEventResult, error)
 	LookupAccountsRaw(ids []types.Uint128) ([]types.Account, error)
+	LookupTransfersRaw(ids []types.Uint128) ([]types.Transfer, error)
 }
 
 // ValidationError indicates a permanent client/schema/pre-check rejection (HTTP 400 / NATS Term).
@@ -104,6 +106,22 @@ func (b *SimBackend) CreateTransfersRaw(transfers []types.Transfer) ([]types.Tra
 
 func (b *SimBackend) LookupAccountsRaw(ids []types.Uint128) ([]types.Account, error) {
 	return b.LookupAccounts(ids)
+}
+
+func (b *SimBackend) LookupTransfers(ids []types.Uint128) ([]types.Transfer, error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make([]types.Transfer, 0, len(ids))
+	for _, id := range ids {
+		if tr, ok := b.sim.LookupTransfer(id); ok {
+			out = append(out, tr)
+		}
+	}
+	return out, nil
+}
+
+func (b *SimBackend) LookupTransfersRaw(ids []types.Uint128) ([]types.Transfer, error) {
+	return b.LookupTransfers(ids)
 }
 
 // IsTBBusinessError reports whether a TigerBeetle result string represents a

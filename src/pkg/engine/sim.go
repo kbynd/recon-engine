@@ -383,6 +383,15 @@ func (s *Simulator) Lookup(id types.Uint128) (types.Account, bool) {
 	return a.acc, true
 }
 
+// LookupTransfer returns the simulated TB transfer for id, or false if not created.
+func (s *Simulator) LookupTransfer(id types.Uint128) (types.Transfer, bool) {
+	t, ok := s.transfers[id.Bytes()]
+	if !ok {
+		return types.Transfer{}, false
+	}
+	return t.tr, true
+}
+
 // AllBalancesByAccount evaluates all views for every account currently in the
 // simulator, grouped by logical account name (for post_checks and proofs).
 func (s *Simulator) AllBalancesByAccount(eng *Engine) (map[string][]map[string]int64, error) {

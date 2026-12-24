@@ -87,13 +87,19 @@ func (m *MemoryStore) UpsertPendingEvent(_ context.Context, ev LedgerEvent) erro
 		if existing.Status == "COMMITTED" {
 			return ErrImmutableCommittedEvent
 		}
-		// Retry of a previously PENDING/FAILED event: reset to PENDING.
+		// Retry of a previously PENDING/FAILED event: reset to PENDING, preserving pinned timestamp.
 		existing.Status = "PENDING"
 		existing.FailureReason = ""
+		if existing.EventTimestamp.IsZero() && !ev.EventTimestamp.IsZero() {
+			existing.EventTimestamp = ev.EventTimestamp
+		}
 		return nil
 	}
 	ev.Status = "PENDING"
 	ev.CreatedAt = time.Now().UTC()
+	if ev.EventTimestamp.IsZero() {
+		ev.EventTimestamp = ev.CreatedAt
+	}
 	cp := ev
 	m.events[ev.EventID] = &cp
 	return nil
@@ -157,6 +163,24 @@ func (m *MemoryStore) FailEvent(_ context.Context, eventID uint64, reason string
 	ev.Status = "FAILED"
 	ev.FailureReason = reason
 	return nil
+}
+
+func (m *MemoryStore) ListStalePendingEvents(_ context.Context, olderThan time.Time, limit int) ([]LedgerEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 {
+		limit = 100
+	}
+	var out []LedgerEvent
+	for _, ev := range m.events {
+		if ev.Status == "PENDING" && !ev.CreatedAt.After(olderThan) {
+			out = append(out, *ev)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func (m *MemoryStore) ListUnpublishedOutbox(_ context.Context, limit int) ([]OutboxEntry, error) {
@@ -397,4 +421,151 @@ func mustJSON(v any) []byte {
 		return []byte("{}")
 	}
 	return b
+}
+
+// MemoryPlatformStore implements PlatformStore in memory (for --sim dev & tests).
+type MemoryPlatformStore struct {
+	mu           sync.Mutex
+	tenantStores map[string]*MemoryStore
+	keys         map[int64]*TenantAPIKey
+	keysByHash   map[string]int64
+	nextKeyID    int64
+	audit        []AuditLogEntry
+	nextAuditID  int64
+}
+
+// NewMemoryPlatformStore creates an in-memory PlatformStore that also tracks
+// per-tenant MemoryStores so BootstrapFromStore works identically without Postgres.
+func NewMemoryPlatformStore() *MemoryPlatformStore {
+	return &MemoryPlatformStore{
+		tenantStores: make(map[string]*MemoryStore),
+		keys:         make(map[int64]*TenantAPIKey),
+		keysByHash:   make(map[string]int64),
+	}
+}
+
+// ForTenant returns (or creates) the MemoryStore scoped to tenantID.
+func (p *MemoryPlatformStore) ForTenant(tenantID string) *MemoryStore {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ms, ok := p.tenantStores[tenantID]; ok {
+		return ms
+	}
+	ms := NewMemoryStore()
+	p.tenantStores[tenantID] = ms
+	return ms
+}
+
+func (p *MemoryPlatformStore) ListActiveTenants(ctx context.Context) ([]ActiveTenantConfig, error) {
+	p.mu.Lock()
+	stores := make(map[string]*MemoryStore, len(p.tenantStores))
+	for k, v := range p.tenantStores {
+		stores[k] = v
+	}
+	p.mu.Unlock()
+
+	var out []ActiveTenantConfig
+	for tid, ms := range stores {
+		vers, err := ms.ListConfigVersions(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		for _, cv := range vers {
+			if cv.Status == "ACTIVE" {
+				act := cv.CreatedAt
+				if cv.ActivatedAt != nil {
+					act = *cv.ActivatedAt
+				}
+				out = append(out, ActiveTenantConfig{
+					TenantID:    tid,
+					SpecName:    cv.SpecName,
+					Version:     cv.Version,
+					ContentHash: cv.ContentHash,
+					CUESource:   cv.CUESource,
+					ActivatedAt: act,
+				})
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (p *MemoryPlatformStore) CreateTenantAPIKey(_ context.Context, key TenantAPIKey) (int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nextKeyID++
+	key.ID = p.nextKeyID
+	key.CreatedAt = time.Now().UTC()
+	cp := key
+	p.keys[key.ID] = &cp
+	p.keysByHash[key.KeyHash] = key.ID
+	return key.ID, nil
+}
+
+func (p *MemoryPlatformStore) LookupAPIKeyByHash(_ context.Context, hash string) (*TenantAPIKey, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id, ok := p.keysByHash[hash]
+	if !ok {
+		return nil, nil
+	}
+	k := p.keys[id]
+	if k.RevokedAt != nil {
+		return nil, nil
+	}
+	cp := *k
+	return &cp, nil
+}
+
+func (p *MemoryPlatformStore) ListTenantAPIKeys(_ context.Context, tenantID string) ([]TenantAPIKey, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []TenantAPIKey
+	for _, k := range p.keys {
+		if tenantID == "" || k.TenantID == tenantID {
+			out = append(out, *k)
+		}
+	}
+	return out, nil
+}
+
+func (p *MemoryPlatformStore) RevokeTenantAPIKey(_ context.Context, tenantID string, id int64) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	k, ok := p.keys[id]
+	if !ok || (tenantID != "" && k.TenantID != tenantID) {
+		return ErrNotFound
+	}
+	now := time.Now().UTC()
+	k.RevokedAt = &now
+	return nil
+}
+
+func (p *MemoryPlatformStore) AppendAuditLog(_ context.Context, entry AuditLogEntry) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nextAuditID++
+	entry.ID = p.nextAuditID
+	entry.CreatedAt = time.Now().UTC()
+	p.audit = append(p.audit, entry)
+	return nil
+}
+
+func (p *MemoryPlatformStore) ListAuditLogs(_ context.Context, limit int) ([]AuditLogEntry, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if limit <= 0 {
+		limit = 100
+	}
+	n := len(p.audit)
+	start := 0
+	if n > limit {
+		start = n - limit
+	}
+	out := make([]AuditLogEntry, 0, n-start)
+	for i := n - 1; i >= start; i-- {
+		out = append(out, p.audit[i])
+	}
+	return out, nil
 }

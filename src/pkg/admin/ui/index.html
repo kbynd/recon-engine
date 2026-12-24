@@ -106,7 +106,8 @@
     <span id="hdr-spec" class="pill accent">loading…</span>
     <span id="hdr-hash" class="pill">hash: —</span>
   </div>
-  <div style="display:flex;gap:8px;align-items:center;">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    <input id="admin-token" type="password" placeholder="Admin / API key (if auth on)" style="width:210px;" onchange="saveAdminToken()" />
     <a id="openapi-link" class="btn" href="#" target="_blank">OpenAPI 3.1 JSON</a>
     <button class="btn" onclick="refreshAll()">Refresh</button>
   </div>
@@ -276,13 +277,28 @@ function tPrefix() {
   return multiTenant && currentTenant ? `/v1/tenants/${encodeURIComponent(currentTenant)}` : '/v1';
 }
 
+function saveAdminToken() {
+  const tok = (document.getElementById('admin-token').value || '').trim();
+  if (tok) sessionStorage.setItem('recon_admin_token', tok);
+  else sessionStorage.removeItem('recon_admin_token');
+  refreshAll();
+}
+
 async function api(method, path, body, extraHeaders) {
-  const opts = { method, headers: Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {}) };
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {});
+  const tok = sessionStorage.getItem('recon_admin_token');
+  if (tok && !headers['Authorization']) headers['Authorization'] = 'Bearer ' + tok;
+  const opts = { method, headers };
   if (body !== undefined) opts.body = JSON.stringify(body);
   const resp = await fetch(path, opts);
   const data = await resp.json().catch(() => ({}));
   return { ok: resp.ok, status: resp.status, data };
 }
+
+(function restoreAdminToken() {
+  const tok = sessionStorage.getItem('recon_admin_token');
+  if (tok) document.getElementById('admin-token').value = tok;
+})();
 
 async function initTenants() {
   const res = await api('GET', '/v1/tenants');

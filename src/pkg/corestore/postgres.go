@@ -146,19 +146,25 @@ func (s *PostgresStore) GetLedgerEvent(ctx context.Context, eventID uint64) (*Le
 	var ev LedgerEvent
 	var rawPayload []byte
 	var failReason *string
+	var evTS *time.Time
 	err := s.pool.QueryRow(ctx, `
 		SELECT event_id, correlation_id, event_source, flow_name, opcode, payload,
-		       tb_transfer_ids, status, failure_reason, created_at, committed_at
+		       event_timestamp, tb_transfer_ids, status, failure_reason, created_at, committed_at
 		FROM ledger_events WHERE tenant_id = $1 AND event_id = $2`, s.tenantID, int64(eventID),
 	).Scan(
 		&ev.EventID, &ev.CorrelationID, &ev.EventSource, &ev.FlowName, &ev.Opcode, &rawPayload,
-		&ev.TBTransferIDs, &ev.Status, &failReason, &ev.CreatedAt, &ev.CommittedAt,
+		&evTS, &ev.TBTransferIDs, &ev.Status, &failReason, &ev.CreatedAt, &ev.CommittedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, err
+	}
+	if evTS != nil {
+		ev.EventTimestamp = *evTS
+	} else {
+		ev.EventTimestamp = ev.CreatedAt
 	}
 	if failReason != nil {
 		ev.FailureReason = *failReason
@@ -168,12 +174,17 @@ func (s *PostgresStore) GetLedgerEvent(ctx context.Context, eventID uint64) (*Le
 }
 
 func (s *PostgresStore) UpsertPendingEvent(ctx context.Context, ev LedgerEvent) error {
+	evTS := ev.EventTimestamp
+	if evTS.IsZero() {
+		evTS = time.Now().UTC()
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO ledger_events (tenant_id, event_id, correlation_id, event_source, flow_name, opcode, payload, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING')
+		INSERT INTO ledger_events (tenant_id, event_id, correlation_id, event_source, flow_name, opcode, payload, event_timestamp, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING')
 		ON CONFLICT (tenant_id, event_id) DO UPDATE
-		SET status = 'PENDING', failure_reason = NULL`,
-		s.tenantID, int64(ev.EventID), int64(ev.CorrelationID), ev.EventSource, ev.FlowName, int16(ev.Opcode), mustJSON(ev.Payload))
+		SET status = 'PENDING', failure_reason = NULL,
+		    event_timestamp = COALESCE(ledger_events.event_timestamp, EXCLUDED.event_timestamp)`,
+		s.tenantID, int64(ev.EventID), int64(ev.CorrelationID), ev.EventSource, ev.FlowName, int16(ev.Opcode), mustJSON(ev.Payload), evTS)
 	if err != nil && strings.Contains(err.Error(), "Invariant I6") {
 		return ErrImmutableCommittedEvent
 	}
@@ -248,6 +259,44 @@ func (s *PostgresStore) FailEvent(ctx context.Context, eventID uint64, reason st
 	return err
 }
 
+func (s *PostgresStore) ListStalePendingEvents(ctx context.Context, olderThan time.Time, limit int) ([]LedgerEvent, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT event_id, correlation_id, event_source, flow_name, opcode, payload,
+		       event_timestamp, tb_transfer_ids, status, failure_reason, created_at, committed_at
+		FROM ledger_events
+		WHERE tenant_id = $1 AND status = 'PENDING' AND created_at <= $2
+		ORDER BY created_at ASC LIMIT $3`, s.tenantID, olderThan, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LedgerEvent
+	for rows.Next() {
+		var ev LedgerEvent
+		var rawPayload []byte
+		var failReason *string
+		var evTS *time.Time
+		if err := rows.Scan(&ev.EventID, &ev.CorrelationID, &ev.EventSource, &ev.FlowName, &ev.Opcode, &rawPayload,
+			&evTS, &ev.TBTransferIDs, &ev.Status, &failReason, &ev.CreatedAt, &ev.CommittedAt); err != nil {
+			return nil, err
+		}
+		if evTS != nil {
+			ev.EventTimestamp = *evTS
+		} else {
+			ev.EventTimestamp = ev.CreatedAt
+		}
+		if failReason != nil {
+			ev.FailureReason = *failReason
+		}
+		_ = json.Unmarshal(rawPayload, &ev.Payload)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
 func (s *PostgresStore) ListUnpublishedOutbox(ctx context.Context, limit int) ([]OutboxEntry, error) {
 	if limit <= 0 {
 		limit = 100
@@ -286,15 +335,29 @@ func (s *PostgresStore) MarkOutboxPublished(ctx context.Context, ids []int64) er
 	return err
 }
 
+// ListDueScheduledActions atomically claims due PENDING actions using
+// FOR UPDATE SKIP LOCKED with a 30-second lease so multiple recon-engine
+// replicas never double-fire the same scheduled action.
 func (s *PostgresStore) ListDueScheduledActions(ctx context.Context, now time.Time, limit int) ([]ScheduledActionRow, error) {
 	if limit <= 0 {
 		limit = 100
 	}
+	leaseUntil := now.Add(30 * time.Second)
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, source_event_id, target_flow, payload, fire_at, status, failure_reason, created_at, fired_at
-		FROM scheduled_actions
-		WHERE tenant_id = $1 AND status = 'PENDING' AND fire_at <= $2
-		ORDER BY fire_at ASC LIMIT $3`, s.tenantID, now, limit)
+		UPDATE scheduled_actions
+		SET claimed_until = $4
+		WHERE id IN (
+			SELECT id FROM scheduled_actions
+			WHERE tenant_id = $1
+			  AND status = 'PENDING'
+			  AND fire_at <= $2
+			  AND (claimed_until IS NULL OR claimed_until <= $2)
+			ORDER BY fire_at ASC
+			LIMIT $3
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING id, source_event_id, target_flow, payload, fire_at, status, failure_reason, created_at, fired_at`,
+		s.tenantID, now, limit, leaseUntil)
 	if err != nil {
 		return nil, err
 	}
@@ -543,4 +606,117 @@ func (s *PostgresStore) ActivateConfigVersion(ctx context.Context, contentHash s
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// --- PlatformStore implementation on PostgresStore ---
+
+func (s *PostgresStore) ListActiveTenants(ctx context.Context) ([]ActiveTenantConfig, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (tenant_id) tenant_id, spec_name, version, content_hash, cue_source, COALESCE(activated_at, created_at)
+		FROM config_versions
+		WHERE status = 'ACTIVE'
+		ORDER BY tenant_id, COALESCE(activated_at, created_at) DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ActiveTenantConfig
+	for rows.Next() {
+		var c ActiveTenantConfig
+		if err := rows.Scan(&c.TenantID, &c.SpecName, &c.Version, &c.ContentHash, &c.CUESource, &c.ActivatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) CreateTenantAPIKey(ctx context.Context, key TenantAPIKey) (int64, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO tenant_api_keys (tenant_id, key_prefix, key_hash, label)
+		VALUES ($1, $2, $3, $4) RETURNING id`,
+		key.TenantID, key.KeyPrefix, key.KeyHash, key.Label).Scan(&id)
+	return id, err
+}
+
+func (s *PostgresStore) LookupAPIKeyByHash(ctx context.Context, hash string) (*TenantAPIKey, error) {
+	var k TenantAPIKey
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, tenant_id, key_prefix, key_hash, label, created_at, revoked_at
+		FROM tenant_api_keys WHERE key_hash = $1 AND revoked_at IS NULL`, hash,
+	).Scan(&k.ID, &k.TenantID, &k.KeyPrefix, &k.KeyHash, &k.Label, &k.CreatedAt, &k.RevokedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &k, nil
+}
+
+func (s *PostgresStore) ListTenantAPIKeys(ctx context.Context, tenantID string) ([]TenantAPIKey, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, tenant_id, key_prefix, key_hash, label, created_at, revoked_at
+		FROM tenant_api_keys
+		WHERE ($1 = '' OR tenant_id = $1)
+		ORDER BY id DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TenantAPIKey
+	for rows.Next() {
+		var k TenantAPIKey
+		if err := rows.Scan(&k.ID, &k.TenantID, &k.KeyPrefix, &k.KeyHash, &k.Label, &k.CreatedAt, &k.RevokedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) RevokeTenantAPIKey(ctx context.Context, tenantID string, id int64) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE tenant_api_keys SET revoked_at = now()
+		WHERE id = $1 AND ($2 = '' OR tenant_id = $2) AND revoked_at IS NULL`, id, tenantID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *PostgresStore) AppendAuditLog(ctx context.Context, entry AuditLogEntry) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO admin_audit_log (actor, tenant_id, action, target, details)
+		VALUES ($1, $2, $3, $4, $5)`,
+		entry.Actor, entry.TenantID, entry.Action, entry.Target, mustJSON(entry.Details))
+	return err
+}
+
+func (s *PostgresStore) ListAuditLogs(ctx context.Context, limit int) ([]AuditLogEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, actor, tenant_id, action, target, details, created_at
+		FROM admin_audit_log ORDER BY id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditLogEntry
+	for rows.Next() {
+		var e AuditLogEntry
+		var raw []byte
+		if err := rows.Scan(&e.ID, &e.Actor, &e.TenantID, &e.Action, &e.Target, &raw, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(raw, &e.Details)
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }

@@ -39,6 +39,11 @@ func (b *Backend) LookupAccountsRaw(ids []types.Uint128) ([]types.Account, error
 	return b.client.LookupAccounts(ids)
 }
 
+// LookupTransfersRaw implements executor.RawBatchBackend.
+func (b *Backend) LookupTransfersRaw(ids []types.Uint128) ([]types.Transfer, error) {
+	return b.client.LookupTransfers(ids)
+}
+
 func (b *Backend) ApplyPlan(plan flows.Plan) error {
 	for i := 0; i < len(plan.Accounts); i += tbMaxBatch {
 		end := min(i+tbMaxBatch, len(plan.Accounts))
@@ -84,6 +89,22 @@ func (b *Backend) LookupAccounts(ids []types.Uint128) ([]types.Account, error) {
 		chunk, err := b.client.LookupAccounts(ids[i:end])
 		if err != nil {
 			return nil, fmt.Errorf("tb LookupAccounts: %w", err)
+		}
+		out = append(out, chunk...)
+	}
+	return out, nil
+}
+
+func (b *Backend) LookupTransfers(ids []types.Uint128) ([]types.Transfer, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]types.Transfer, 0, len(ids))
+	for i := 0; i < len(ids); i += tbMaxBatch {
+		end := min(i+tbMaxBatch, len(ids))
+		chunk, err := b.client.LookupTransfers(ids[i:end])
+		if err != nil {
+			return nil, fmt.Errorf("tb LookupTransfers: %w", err)
 		}
 		out = append(out, chunk...)
 	}

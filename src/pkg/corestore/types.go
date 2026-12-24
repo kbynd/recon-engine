@@ -27,17 +27,50 @@ var (
 
 // LedgerEvent represents one row in ledger_events.
 type LedgerEvent struct {
-	EventID       uint64         `json:"event_id"`
-	CorrelationID uint64         `json:"correlation_id"`
-	EventSource   string         `json:"event_source"`
-	FlowName      string         `json:"flow_name"`
-	Opcode        uint16         `json:"opcode"`
-	Payload       map[string]any `json:"payload"`
-	TBTransferIDs [][]byte       `json:"tb_transfer_ids,omitempty"`
-	Status        string         `json:"status"` // PENDING | COMMITTED | FAILED
-	FailureReason string         `json:"failure_reason,omitempty"`
-	CreatedAt     time.Time      `json:"created_at"`
-	CommittedAt   *time.Time     `json:"committed_at,omitempty"`
+	EventID        uint64         `json:"event_id"`
+	CorrelationID  uint64         `json:"correlation_id"`
+	EventSource    string         `json:"event_source"`
+	FlowName       string         `json:"flow_name"`
+	Opcode         uint16         `json:"opcode"`
+	Payload        map[string]any `json:"payload"`
+	EventTimestamp time.Time      `json:"event_timestamp,omitempty"`
+	TBTransferIDs  [][]byte       `json:"tb_transfer_ids,omitempty"`
+	Status         string         `json:"status"` // PENDING | COMMITTED | FAILED
+	FailureReason  string         `json:"failure_reason,omitempty"`
+	CreatedAt      time.Time      `json:"created_at"`
+	CommittedAt    *time.Time     `json:"committed_at,omitempty"`
+}
+
+// ActiveTenantConfig represents a tenant's persisted ACTIVE config for restart recovery.
+type ActiveTenantConfig struct {
+	TenantID    string    `json:"tenant_id"`
+	SpecName    string    `json:"spec_name"`
+	Version     string    `json:"version"`
+	ContentHash string    `json:"content_hash"`
+	CUESource   string    `json:"cue_source"`
+	ActivatedAt time.Time `json:"activated_at"`
+}
+
+// TenantAPIKey represents a scoped per-tenant API key (only SHA-256 hash stored).
+type TenantAPIKey struct {
+	ID        int64      `json:"id"`
+	TenantID  string     `json:"tenant_id"`
+	KeyPrefix string     `json:"key_prefix"`
+	KeyHash   string     `json:"-"`
+	Label     string     `json:"label"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
+// AuditLogEntry records an administrative or security-sensitive action.
+type AuditLogEntry struct {
+	ID        int64          `json:"id"`
+	Actor     string         `json:"actor"`
+	TenantID  string         `json:"tenant_id,omitempty"`
+	Action    string         `json:"action"`
+	Target    string         `json:"target,omitempty"`
+	Details   map[string]any `json:"details,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
 }
 
 // OutboxEntry represents one row in tb_cdc_outbox.
@@ -129,6 +162,7 @@ type Repository interface {
 	UpsertPendingEvent(ctx context.Context, ev LedgerEvent) error
 	CommitEvent(ctx context.Context, eventID uint64, transferIDs [][]byte, outbox []OutboxEntry, sched *ScheduledActionRow, cancelSourceEventIDs []uint64) error
 	FailEvent(ctx context.Context, eventID uint64, reason string) error
+	ListStalePendingEvents(ctx context.Context, olderThan time.Time, limit int) ([]LedgerEvent, error)
 
 	// Outbox
 	ListUnpublishedOutbox(ctx context.Context, limit int) ([]OutboxEntry, error)
@@ -153,4 +187,16 @@ type Repository interface {
 	GetActiveConfigVersion(ctx context.Context, specName string) (*ConfigVersion, error)
 	ListConfigVersions(ctx context.Context, specName string) ([]ConfigVersion, error)
 	ActivateConfigVersion(ctx context.Context, contentHash string) error
+}
+
+// PlatformStore manages cross-tenant operational metadata: restart bootstrap of
+// active tenant configs, per-tenant API keys, and the immutable admin audit log.
+type PlatformStore interface {
+	ListActiveTenants(ctx context.Context) ([]ActiveTenantConfig, error)
+	CreateTenantAPIKey(ctx context.Context, key TenantAPIKey) (int64, error)
+	LookupAPIKeyByHash(ctx context.Context, hash string) (*TenantAPIKey, error)
+	ListTenantAPIKeys(ctx context.Context, tenantID string) ([]TenantAPIKey, error)
+	RevokeTenantAPIKey(ctx context.Context, tenantID string, id int64) error
+	AppendAuditLog(ctx context.Context, entry AuditLogEntry) error
+	ListAuditLogs(ctx context.Context, limit int) ([]AuditLogEntry, error)
 }

@@ -103,16 +103,24 @@ func (e *Executor) Execute(ctx context.Context, env engine.EventEnvelope) (*Exec
 		env.Timestamp = e.nowFn()
 	}
 
-	// 1. Idempotency fast-path (preserves I6 immutability).
-	if existing, err := e.repo.GetLedgerEvent(ctx, env.EventID); err != nil {
+	// 1. Idempotency fast-path (preserves I6 immutability) + timestamp pinning
+	// so retries of a PENDING event across midnight UTC derive identical TB IDs.
+	existing, err := e.repo.GetLedgerEvent(ctx, env.EventID)
+	if err != nil {
 		return nil, fmt.Errorf("lookup ledger_event %d: %w", env.EventID, err)
-	} else if existing != nil && existing.Status == "COMMITTED" {
-		return &ExecutionResult{
-			EventID:     env.EventID,
-			Flow:        existing.FlowName,
-			TransferCnt: len(existing.TBTransferIDs),
-			Idempotent:  true,
-		}, nil
+	}
+	if existing != nil {
+		if existing.Status == "COMMITTED" {
+			return &ExecutionResult{
+				EventID:     env.EventID,
+				Flow:        existing.FlowName,
+				TransferCnt: len(existing.TBTransferIDs),
+				Idempotent:  true,
+			}, nil
+		}
+		if !existing.EventTimestamp.IsZero() {
+			env.Timestamp = existing.EventTimestamp
+		}
 	}
 
 	// 2. Compile & pre-check via rules engine (I3, I4/P3).
@@ -123,13 +131,17 @@ func (e *Executor) Execute(ctx context.Context, env engine.EventEnvelope) (*Exec
 
 	// 3. Persist PENDING event (I2) + register accounts in tb_account_map BEFORE TB (I1).
 	if err := e.repo.UpsertPendingEvent(ctx, corestore.LedgerEvent{
-		EventID:       env.EventID,
-		CorrelationID: env.CorrelationID,
-		EventSource:   env.EventSource,
-		FlowName:      buildRes.FlowName,
-		Opcode:        buildRes.Opcode,
-		Payload:       env.Payload,
+		EventID:        env.EventID,
+		CorrelationID:  env.CorrelationID,
+		EventSource:    env.EventSource,
+		FlowName:       buildRes.FlowName,
+		Opcode:         buildRes.Opcode,
+		Payload:        env.Payload,
+		EventTimestamp: env.Timestamp,
 	}); err != nil {
+		if errors.Is(err, corestore.ErrImmutableCommittedEvent) {
+			return e.idempotentResult(ctx, env.EventID, buildRes)
+		}
 		return nil, fmt.Errorf("persist pending event %d: %w", env.EventID, err)
 	}
 
@@ -194,6 +206,10 @@ func (e *Executor) Execute(ctx context.Context, env engine.EventEnvelope) (*Exec
 	}
 
 	// 6. Atomically commit event, CDC outbox, durable schedule (I5), and cancel settled timers.
+	return e.commitBuildResult(ctx, env, buildRes)
+}
+
+func (e *Executor) commitBuildResult(ctx context.Context, env engine.EventEnvelope, buildRes *engine.BuildResult) (*ExecutionResult, error) {
 	transferIDs := make([][]byte, 0, len(buildRes.Plan.Transfers))
 	outbox := make([]corestore.OutboxEntry, 0, len(buildRes.Plan.Transfers))
 	var cancelSources []uint64
@@ -231,15 +247,22 @@ func (e *Executor) Execute(ctx context.Context, env engine.EventEnvelope) (*Exec
 	schedFlow := ""
 	if buildRes.Scheduled != nil {
 		schedFlow = buildRes.Scheduled.Flow
+		baseTime := env.Timestamp
+		if baseTime.IsZero() {
+			baseTime = e.nowFn()
+		}
 		schedRow = &corestore.ScheduledActionRow{
 			SourceEventID: env.EventID,
 			TargetFlow:    buildRes.Scheduled.Flow,
 			Payload:       buildRes.Scheduled.Payload,
-			FireAt:        e.nowFn().Add(buildRes.Scheduled.After),
+			FireAt:        baseTime.Add(buildRes.Scheduled.After),
 		}
 	}
 
 	if err := e.repo.CommitEvent(ctx, env.EventID, transferIDs, outbox, schedRow, cancelSources); err != nil {
+		if errors.Is(err, corestore.ErrImmutableCommittedEvent) {
+			return e.idempotentResult(ctx, env.EventID, buildRes)
+		}
 		return nil, fmt.Errorf("commit event %d: %w", env.EventID, err)
 	}
 
@@ -248,6 +271,24 @@ func (e *Executor) Execute(ctx context.Context, env engine.EventEnvelope) (*Exec
 		Flow:         buildRes.FlowName,
 		TransferCnt:  len(buildRes.Plan.Transfers),
 		ScheduledJob: schedFlow,
+	}, nil
+}
+
+func (e *Executor) idempotentResult(ctx context.Context, eventID uint64, buildRes *engine.BuildResult) (*ExecutionResult, error) {
+	existing, err := e.repo.GetLedgerEvent(ctx, eventID)
+	if err == nil && existing != nil && existing.Status == "COMMITTED" {
+		return &ExecutionResult{
+			EventID:     eventID,
+			Flow:        existing.FlowName,
+			TransferCnt: len(existing.TBTransferIDs),
+			Idempotent:  true,
+		}, nil
+	}
+	return &ExecutionResult{
+		EventID:     eventID,
+		Flow:        buildRes.FlowName,
+		TransferCnt: len(buildRes.Plan.Transfers),
+		Idempotent:  true,
 	}, nil
 }
 

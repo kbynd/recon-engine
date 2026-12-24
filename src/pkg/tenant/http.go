@@ -1,6 +1,8 @@
 package tenant
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,33 +11,71 @@ import (
 	"time"
 
 	"github.com/travel-recon/recon/pkg/admin"
+	"github.com/travel-recon/recon/pkg/auth"
 	"github.com/travel-recon/recon/pkg/corestore"
 	"github.com/travel-recon/recon/pkg/engine"
 	"github.com/travel-recon/recon/pkg/executor"
 	"github.com/travel-recon/recon/pkg/recon"
 )
 
-// Server exposes the multi-tenant Business Command API, OpenAPI 3.1 generator,
-// tenant-scoped account/reconciliation/outbox routes, live tenant onboarding,
-// and the embedded multi-tenant /admin Configurator UI.
-type Server struct {
-	reg *Registry
-	mux *http.ServeMux
+const defaultMaxBodyBytes int64 = 4 << 20 // 4 MiB
+
+// ServerOptions configures optional security, audit logging, and HTTP limits.
+type ServerOptions struct {
+	Auth         *auth.Manager
+	Platform     corestore.PlatformStore
+	MaxBodyBytes int64
 }
 
-// NewServer creates a multi-tenant HTTP server backed by reg.
+// Server exposes the multi-tenant Business Command API, OpenAPI 3.1 generator,
+// tenant-scoped account/reconciliation/outbox routes, live tenant onboarding,
+// per-tenant API key management, immutable audit log, and /admin Configurator UI.
+type Server struct {
+	reg          *Registry
+	auth         *auth.Manager
+	platform     corestore.PlatformStore
+	maxBodyBytes int64
+	mux          *http.ServeMux
+}
+
+// NewServer creates a multi-tenant HTTP server with default dev options.
 func NewServer(reg *Registry) *Server {
-	s := &Server{reg: reg, mux: http.NewServeMux()}
+	return NewServerWithOptions(reg, ServerOptions{})
+}
+
+// NewServerWithOptions creates a multi-tenant HTTP server with auth, audit log,
+// and request size limits configured.
+func NewServerWithOptions(reg *Registry, opts ServerOptions) *Server {
+	maxBody := opts.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = defaultMaxBodyBytes
+	}
+	s := &Server{
+		reg:          reg,
+		auth:         opts.Auth,
+		platform:     opts.Platform,
+		maxBodyBytes: maxBody,
+		mux:          http.NewServeMux(),
+	}
 	s.registerRoutes()
 	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	reqID := r.Header.Get("X-Request-Id")
+	if reqID == "" {
+		reqID = newRequestID()
+		r.Header.Set("X-Request-Id", reqID)
+	}
+	w.Header().Set("X-Request-Id", reqID)
+	if r.Body != nil && s.maxBodyBytes > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
 func (s *Server) registerRoutes() {
-	// Root & Configurator UI
+	// Root, Configurator UI, Health, Metrics
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin", http.StatusFound)
 	})
@@ -43,22 +83,26 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /v1/metrics", s.handleMetrics)
 
-	// Tenant discovery & live onboarding
+	// Tenant discovery, live onboarding, API key lifecycle, and audit trail
 	s.mux.HandleFunc("GET /v1/tenants", s.handleListTenants)
 	s.mux.HandleFunc("POST /v1/admin/tenants/{tenant}", s.handleRegisterTenant)
+	s.mux.HandleFunc("POST /v1/admin/tenants/{tenant}/keys", s.handleCreateAPIKey)
+	s.mux.HandleFunc("GET /v1/admin/tenants/{tenant}/keys", s.handleListAPIKeys)
+	s.mux.HandleFunc("DELETE /v1/admin/tenants/{tenant}/keys/{id}", s.handleRevokeAPIKey)
+	s.mux.HandleFunc("GET /v1/admin/audit", s.handleListAudit)
 
 	// Tenant-scoped Business Command API (every flow in CUE = a command!)
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/commands", s.handleListCommands)
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/openapi.json", s.handleOpenAPI)
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/commands/{command}", s.handleCommand)
-	// Alias: /events/{flow} works identically to /commands/{command}
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/events/{command}", s.handleCommand)
 
-	// Tenant-scoped Queries, Reconciliation, Outbox, Spec
+	// Tenant-scoped Queries, Reconciliation, Outbox + Ack, Spec
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/accounts/{account}", s.handleQueryAccount)
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/reconcile", s.handleReconcile)
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/reconcile/exceptions/{id}/resolve", s.handleResolveException)
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/outbox", s.handleOutbox)
+	s.mux.HandleFunc("POST /v1/tenants/{tenant}/outbox/ack", s.handleOutboxAck)
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/spec", s.handleSpec)
 
 	// Tenant-scoped Option B Configurator API
@@ -75,6 +119,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/reconcile", s.withDefault(s.handleReconcile))
 	s.mux.HandleFunc("POST /v1/reconcile/exceptions/{id}/resolve", s.withDefault(s.handleResolveException))
 	s.mux.HandleFunc("GET /v1/outbox", s.withDefault(s.handleOutbox))
+	s.mux.HandleFunc("POST /v1/outbox/ack", s.withDefault(s.handleOutboxAck))
 	s.mux.HandleFunc("GET /v1/spec", s.withDefault(s.handleSpec))
 	s.mux.HandleFunc("GET /v1/admin/configs/active", s.withDefault(s.handleAdminActive))
 	s.mux.HandleFunc("GET /v1/admin/configs/versions", s.withDefault(s.handleAdminVersions))
@@ -84,12 +129,53 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/admin/configs/activate", s.withDefault(s.handleAdminActivate))
 }
 
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if s.auth == nil || !s.auth.Enabled() {
+		return "dev-noauth", true
+	}
+	actor, ok := s.auth.VerifyAdmin(r)
+	if !ok {
+		writeStructuredErr(w, r, http.StatusUnauthorized, "unauthorized", "admin bearer token required")
+		return "", false
+	}
+	return actor, true
+}
+
+func (s *Server) requireTenantAuth(w http.ResponseWriter, r *http.Request, tenantID string) (string, bool) {
+	if s.auth == nil || !s.auth.Enabled() {
+		return "dev-noauth", true
+	}
+	actor, status, err := s.auth.VerifyTenant(r.Context(), tenantID, r)
+	if err != nil {
+		code := "unauthorized"
+		if status == http.StatusForbidden {
+			code = "forbidden"
+		}
+		writeStructuredErr(w, r, status, code, err.Error())
+		return "", false
+	}
+	return actor, true
+}
+
+func (s *Server) recordAudit(ctx context.Context, actor, tenantID, action, target string, details map[string]any) {
+	if s.platform == nil {
+		return
+	}
+	_ = s.platform.AppendAuditLog(ctx, corestore.AuditLogEntry{
+		Actor:    actor,
+		TenantID: tenantID,
+		Action:   action,
+		Target:   target,
+		Details:  details,
+	})
+}
+
 func (s *Server) withDefault(fn http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("tenant") == "" {
 			rt, ok := s.reg.Default()
 			if !ok {
-				writeErr(w, http.StatusServiceUnavailable, "no tenants registered")
+				writeStructuredErr(w, r, http.StatusServiceUnavailable, "no_tenants", "no tenants registered")
 				return
 			}
 			r.SetPathValue("tenant", rt.ID)
@@ -102,7 +188,7 @@ func (s *Server) resolveTenant(w http.ResponseWriter, r *http.Request) (*Runtime
 	tid := r.PathValue("tenant")
 	rt, ok := s.reg.Get(tid)
 	if !ok {
-		writeErr(w, http.StatusNotFound, "unknown tenant: "+tid)
+		writeStructuredErr(w, r, http.StatusNotFound, "unknown_tenant", "unknown tenant: "+tid)
 		return nil, false
 	}
 	return rt, true
@@ -110,8 +196,9 @@ func (s *Server) resolveTenant(w http.ResponseWriter, r *http.Request) (*Runtime
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"tenants": s.reg.List(),
+		"status":       "ok",
+		"auth_enabled": s.auth != nil && s.auth.Enabled(),
+		"tenants":      s.reg.List(),
 	})
 }
 
@@ -147,25 +234,37 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) handleListTenants(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"tenants": s.reg.List()})
 }
 
 func (s *Server) handleRegisterTenant(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
 	tid := r.PathValue("tenant")
 	var req struct {
 		CUESource string `json:"cue_source"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", "invalid JSON: "+err.Error())
 		return
 	}
 	rt, err := s.reg.Register(r.Context(), tid, req.CUESource)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
 	active := rt.Admin.GetActive()
+	s.recordAudit(r.Context(), actor, rt.ID, "tenant.register", active.Spec.Name, map[string]any{
+		"version":      active.Spec.Version,
+		"content_hash": active.ContentHash,
+		"commands":     len(active.Spec.Flows),
+	})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"tenant_id":     rt.ID,
 		"spec_name":     active.Spec.Name,
@@ -177,9 +276,116 @@ func (s *Server) handleRegisterTenant(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	rt, ok := s.resolveTenant(w, r)
+	if !ok {
+		return
+	}
+	if s.auth == nil {
+		writeStructuredErr(w, r, http.StatusServiceUnavailable, "auth_unavailable", "auth manager not configured")
+		return
+	}
+	var req struct {
+		Label string `json:"label"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	plaintext, rec, err := s.auth.IssueKey(r.Context(), rt.ID, req.Label)
+	if err != nil {
+		writeStructuredErr(w, r, http.StatusInternalServerError, "issue_key_failed", err.Error())
+		return
+	}
+	s.recordAudit(r.Context(), actor, rt.ID, "api_key.create", rec.KeyPrefix, map[string]any{
+		"key_id": rec.ID,
+		"label":  rec.Label,
+	})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":         rec.ID,
+		"tenant_id":  rec.TenantID,
+		"key_prefix": rec.KeyPrefix,
+		"label":      rec.Label,
+		"api_key":    plaintext, // shown once only
+		"created_at": rec.CreatedAt,
+	})
+}
+
+func (s *Server) handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	rt, ok := s.resolveTenant(w, r)
+	if !ok {
+		return
+	}
+	if s.platform == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"tenant_id": rt.ID, "keys": []any{}})
+		return
+	}
+	keys, err := s.platform.ListTenantAPIKeys(r.Context(), rt.ID)
+	if err != nil {
+		writeStructuredErr(w, r, http.StatusInternalServerError, "list_keys_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tenant_id": rt.ID, "keys": keys})
+}
+
+func (s *Server) handleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	rt, ok := s.resolveTenant(w, r)
+	if !ok {
+		return
+	}
+	if s.auth == nil {
+		writeStructuredErr(w, r, http.StatusServiceUnavailable, "auth_unavailable", "auth manager not configured")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_id", "invalid key id")
+		return
+	}
+	if err := s.auth.RevokeKey(r.Context(), rt.ID, id); err != nil {
+		writeStructuredErr(w, r, errorStatus(err), "revoke_failed", err.Error())
+		return
+	}
+	s.recordAudit(r.Context(), actor, rt.ID, "api_key.revoke", strconv.FormatInt(id, 10), nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tenant_id": rt.ID, "revoked_key_id": id})
+}
+
+func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if s.platform == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"entries": []any{}})
+		return
+	}
+	entries, err := s.platform.ListAuditLogs(r.Context(), limit)
+	if err != nil {
+		writeStructuredErr(w, r, http.StatusInternalServerError, "audit_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
 func (s *Server) handleListCommands(w http.ResponseWriter, r *http.Request) {
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -194,6 +400,9 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
+		return
+	}
 	writeJSON(w, http.StatusOK, rt.Exec.Engine().OpenAPISpec(rt.ID))
 }
 
@@ -205,18 +414,20 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
+		return
+	}
 	command := r.PathValue("command")
 
 	var rawMap map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&rawMap); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", "invalid JSON: "+err.Error())
 		return
 	}
 
 	var env engine.EventEnvelope
 	env.Flow = command
 
-	// Detect envelope format vs flat business command format.
 	if nestedPayload, hasPayload := rawMap["payload"].(map[string]any); hasPayload {
 		env.Payload = nestedPayload
 		if v, ok := parseUintField(rawMap["event_id"]); ok {
@@ -231,18 +442,17 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		if tsStr, ok := rawMap["timestamp"].(string); ok && tsStr != "" {
 			ts, err := time.Parse(time.RFC3339, tsStr)
 			if err != nil {
-				writeErr(w, http.StatusBadRequest, "invalid RFC3339 timestamp: "+err.Error())
+				writeStructuredErr(w, r, http.StatusBadRequest, "bad_timestamp", "invalid RFC3339 timestamp: "+err.Error())
 				return
 			}
 			env.Timestamp = ts
 		}
 	} else {
-		// Flat command JSON: read event metadata from HTTP headers (or optional top-level event_id).
 		env.Payload = rawMap
 		if hdr := r.Header.Get("X-Event-Id"); hdr != "" {
 			id, err := strconv.ParseUint(hdr, 10, 64)
 			if err != nil || id == 0 {
-				writeErr(w, http.StatusBadRequest, "invalid X-Event-Id header (must be positive uint64)")
+				writeStructuredErr(w, r, http.StatusBadRequest, "bad_event_id", "invalid X-Event-Id header (must be positive uint64)")
 				return
 			}
 			env.EventID = id
@@ -260,7 +470,7 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		if hdr := r.Header.Get("X-Event-Timestamp"); hdr != "" {
 			ts, err := time.Parse(time.RFC3339, hdr)
 			if err != nil {
-				writeErr(w, http.StatusBadRequest, "invalid X-Event-Timestamp header")
+				writeStructuredErr(w, r, http.StatusBadRequest, "bad_timestamp", "invalid X-Event-Timestamp header")
 				return
 			}
 			env.Timestamp = ts
@@ -268,7 +478,7 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if env.EventID == 0 {
-		writeErr(w, http.StatusBadRequest, "event_id (in envelope or X-Event-Id header) must be a positive uint64 (Invariant I2/I3)")
+		writeStructuredErr(w, r, http.StatusBadRequest, "missing_event_id", "event_id (in envelope or X-Event-Id header) must be a positive uint64 (Invariant I2/I3)")
 		return
 	}
 	if env.EventSource == "" {
@@ -277,7 +487,7 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 
 	res, err := rt.Exec.Execute(r.Context(), env)
 	if err != nil {
-		writeErr(w, errorStatus(err), err.Error())
+		writeStructuredErr(w, r, errorStatus(err), errorCode(err), err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -295,6 +505,9 @@ func (s *Server) handleQueryAccount(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
+		return
+	}
 	accountName := r.PathValue("account")
 	params := make(map[string]string)
 	for k, vals := range r.URL.Query() {
@@ -304,7 +517,7 @@ func (s *Server) handleQueryAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	meta, views, exists, err := rt.Exec.QueryAccount(accountName, params)
 	if err != nil {
-		writeErr(w, errorStatus(err), err.Error())
+		writeStructuredErr(w, r, errorStatus(err), errorCode(err), err.Error())
 		return
 	}
 	rawID := meta.ID.Bytes()
@@ -325,22 +538,27 @@ func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
+		return
+	}
 	var req recon.SessionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", "invalid JSON: "+err.Error())
 		return
 	}
 	outcome, err := rt.Recon.RunSession(r.Context(), req)
 	if err != nil {
 		if errors.Is(err, corestore.ErrBlockingProofFailed) && outcome != nil {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-				"tenant_id": rt.ID,
-				"error":     err.Error(),
-				"outcome":   outcome,
+				"tenant_id":  rt.ID,
+				"code":       "blocking_proof_failed",
+				"error":      err.Error(),
+				"request_id": r.Header.Get("X-Request-Id"),
+				"outcome":    outcome,
 			})
 			return
 		}
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "reconcile_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, outcome)
@@ -351,26 +569,37 @@ func (s *Server) handleResolveException(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	actor, ok := s.requireTenantAuth(w, r, rt.ID)
+	if !ok {
+		return
+	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid exception id")
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_id", "invalid exception id")
 		return
 	}
 	var req recon.ResolutionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", "invalid JSON: "+err.Error())
 		return
 	}
 	if err := rt.Recon.ResolveException(r.Context(), id, req); err != nil {
-		writeErr(w, errorStatus(err), err.Error())
+		writeStructuredErr(w, r, errorStatus(err), errorCode(err), err.Error())
 		return
 	}
+	s.recordAudit(r.Context(), actor, rt.ID, "exception.resolve", strconv.FormatInt(id, 10), map[string]any{
+		"status": req.Status,
+		"notes":  req.Notes,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tenant_id": rt.ID, "exception_id": id, "status": req.Status})
 }
 
 func (s *Server) handleOutbox(w http.ResponseWriter, r *http.Request) {
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
 		return
 	}
 	limit := 100
@@ -381,15 +610,40 @@ func (s *Server) handleOutbox(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := rt.Exec.Repo().ListUnpublishedOutbox(r.Context(), limit)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeStructuredErr(w, r, http.StatusInternalServerError, "outbox_error", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tenant_id": rt.ID, "entries": entries})
 }
 
+func (s *Server) handleOutboxAck(w http.ResponseWriter, r *http.Request) {
+	rt, ok := s.resolveTenant(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
+		return
+	}
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", "invalid JSON: "+err.Error())
+		return
+	}
+	if err := rt.Exec.Repo().MarkOutboxPublished(r.Context(), req.IDs); err != nil {
+		writeStructuredErr(w, r, http.StatusInternalServerError, "outbox_ack_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tenant_id": rt.ID, "acked": len(req.IDs)})
+}
+
 func (s *Server) handleSpec(w http.ResponseWriter, r *http.Request) {
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
 		return
 	}
 	active := rt.Admin.GetActive()
@@ -400,9 +654,12 @@ func (s *Server) handleSpec(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// --- Tenant-scoped Option B Configurator handlers ---
+// --- Tenant-scoped Option B Configurator handlers (Admin-protected) ---
 
 func (s *Server) handleAdminActive(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
 		return
@@ -411,19 +668,25 @@ func (s *Server) handleAdminActive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminVersions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
 		return
 	}
 	versions, err := rt.Admin.ListVersions(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeStructuredErr(w, r, http.StatusInternalServerError, "list_versions_error", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tenant_id": rt.ID, "versions": versions})
 }
 
 func (s *Server) handleAdminValidate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
 		return
@@ -432,7 +695,7 @@ func (s *Server) handleAdminValidate(w http.ResponseWriter, r *http.Request) {
 		CUESource string `json:"cue_source"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
 	res := rt.Admin.Validate(req.CUESource)
@@ -444,6 +707,9 @@ func (s *Server) handleAdminValidate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminSimulate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
 		return
@@ -452,7 +718,7 @@ func (s *Server) handleAdminSimulate(w http.ResponseWriter, r *http.Request) {
 		CUESource string `json:"cue_source"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
 	res := rt.Admin.Simulate(req.CUESource)
@@ -464,6 +730,10 @@ func (s *Server) handleAdminSimulate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminDraft(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
 		return
@@ -472,7 +742,7 @@ func (s *Server) handleAdminDraft(w http.ResponseWriter, r *http.Request) {
 		CUESource string `json:"cue_source"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
 	cv, vr, err := rt.Admin.SaveDraft(r.Context(), req.CUESource)
@@ -480,10 +750,15 @@ func (s *Server) handleAdminDraft(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, vr)
 		return
 	}
+	s.recordAudit(r.Context(), actor, rt.ID, "config.draft", cv.ContentHash, map[string]any{"version": cv.Version})
 	writeJSON(w, http.StatusOK, map[string]any{"version": cv, "validation": vr})
 }
 
 func (s *Server) handleAdminActivate(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
 	rt, ok := s.resolveTenant(w, r)
 	if !ok {
 		return
@@ -493,7 +768,7 @@ func (s *Server) handleAdminActivate(w http.ResponseWriter, r *http.Request) {
 		AllowBreaking bool   `json:"allow_breaking,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeStructuredErr(w, r, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
 	vr, err := rt.Admin.Activate(r.Context(), req.CUESource, req.AllowBreaking)
@@ -505,6 +780,14 @@ func (s *Server) handleAdminActivate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, vr)
 		return
 	}
+	specVer := ""
+	if vr.Spec != nil {
+		specVer = vr.Spec.Version
+	}
+	s.recordAudit(r.Context(), actor, rt.ID, "config.activate", vr.ContentHash, map[string]any{
+		"version":        specVer,
+		"allow_breaking": req.AllowBreaking,
+	})
 	writeJSON(w, http.StatusOK, vr)
 }
 
@@ -546,12 +829,41 @@ func errorStatus(err error) int {
 	return http.StatusInternalServerError
 }
 
+func errorCode(err error) string {
+	var valErr *executor.ValidationError
+	if errors.As(err, &valErr) {
+		return "validation_error"
+	}
+	var conflictErr *executor.ConflictError
+	if errors.As(err, &conflictErr) {
+		return "conflict"
+	}
+	var postErr *executor.PostCheckError
+	if errors.As(err, &postErr) {
+		return "post_check_failed"
+	}
+	if errors.Is(err, corestore.ErrNotFound) {
+		return "not_found"
+	}
+	return "internal_error"
+}
+
+func newRequestID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "req_" + hex.EncodeToString(b[:])
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeErr(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+func writeStructuredErr(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	writeJSON(w, status, map[string]string{
+		"code":       code,
+		"error":      msg,
+		"request_id": r.Header.Get("X-Request-Id"),
+	})
 }

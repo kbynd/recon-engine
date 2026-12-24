@@ -26,11 +26,12 @@ var tenantIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 // Runtime holds all isolated components for a single tenant.
 type Runtime struct {
-	ID    string
-	Exec  *executor.Executor
-	Recon *recon.Runner
-	Admin *admin.Service
-	Sched *executor.Scheduler
+	ID      string
+	Exec    *executor.Executor
+	Recon   *recon.Runner
+	Admin   *admin.Service
+	Sched   *executor.Scheduler
+	Sweeper *executor.PendingSweeper
 }
 
 // Summary is a lightweight overview returned by GET /v1/tenants.
@@ -117,13 +118,15 @@ func (r *Registry) Register(ctx context.Context, tenantID, cueSource string) (*R
 		return nil, fmt.Errorf("bootstrap tenant %q: %w", tenantID, err)
 	}
 	sched := executor.NewScheduler(exec, r.schedPoll)
+	sweeper := executor.NewPendingSweeper(exec, 15*time.Second, 30*time.Second)
 
 	rt := &Runtime{
-		ID:    tenantID,
-		Exec:  exec,
-		Recon: reconRunner,
-		Admin: adminSvc,
-		Sched: sched,
+		ID:      tenantID,
+		Exec:    exec,
+		Recon:   reconRunner,
+		Admin:   adminSvc,
+		Sched:   sched,
+		Sweeper: sweeper,
 	}
 
 	r.mu.Lock()
@@ -196,6 +199,78 @@ func (r *Registry) RunSchedulers(ctx context.Context) {
 			_, _ = r.ProcessAllDueSchedules(ctx, time.Now().UTC())
 		}
 	}
+}
+
+// BootstrapFromStore restores all tenants that have a persisted ACTIVE config
+// in ps (e.g. Postgres config_versions) so live-onboarded tenants and Option B
+// hot-swapped configs survive process restarts and rolling deploys.
+func (r *Registry) BootstrapFromStore(ctx context.Context, ps corestore.PlatformStore) (int, error) {
+	if ps == nil {
+		return 0, nil
+	}
+	activeTenants, err := ps.ListActiveTenants(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list active tenants: %w", err)
+	}
+	sort.Slice(activeTenants, func(i, j int) bool {
+		return activeTenants[i].TenantID < activeTenants[j].TenantID
+	})
+	restored := 0
+	for _, tc := range activeTenants {
+		if _, exists := r.Get(tc.TenantID); exists {
+			continue
+		}
+		if _, err := r.Register(ctx, tc.TenantID, tc.CUESource); err != nil {
+			return restored, fmt.Errorf("restore tenant %q: %w", tc.TenantID, err)
+		}
+		restored++
+	}
+	return restored, nil
+}
+
+// RunSweepers periodically runs PendingSweeper across all registered tenants
+// to heal Window B crashes (TB committed, PG still PENDING) and clean up
+// Window A abandoned rows.
+func (r *Registry) RunSweepers(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = 15 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_, _ = r.SweepAllPending(ctx, time.Now().UTC())
+		}
+	}
+}
+
+// SweepAllPending runs PendingSweeper.Sweep on every registered tenant.
+func (r *Registry) SweepAllPending(ctx context.Context, now time.Time) (executor.SweepStats, error) {
+	r.mu.RLock()
+	rts := make([]*Runtime, 0, len(r.tenants))
+	for _, rt := range r.tenants {
+		rts = append(rts, rt)
+	}
+	r.mu.RUnlock()
+
+	var total executor.SweepStats
+	for _, rt := range rts {
+		if rt.Sweeper == nil {
+			continue
+		}
+		st, err := rt.Sweeper.Sweep(ctx, now)
+		if err != nil {
+			return total, fmt.Errorf("tenant %q sweeper: %w", rt.ID, err)
+		}
+		total.Scanned += st.Scanned
+		total.Healed += st.Healed
+		total.Failed += st.Failed
+		total.Errors += st.Errors
+	}
+	return total, nil
 }
 
 // ProcessAllDueSchedules runs ProcessDue on every registered tenant.

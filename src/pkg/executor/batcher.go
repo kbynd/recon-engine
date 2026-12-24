@@ -218,6 +218,24 @@ func (b *MicroBatcher) LookupAccounts(ids []types.Uint128) ([]types.Account, err
 	return resp.accs, resp.err
 }
 
+// LookupTransfers implements LedgerBackend (used by PendingSweeper to check
+// whether a stranded PENDING event already committed in TigerBeetle).
+func (b *MicroBatcher) LookupTransfers(ids []types.Uint128) ([]types.Transfer, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]types.Transfer, 0, len(ids))
+	for i := 0; i < len(ids); i += TBMaxBatch {
+		end := min(i+TBMaxBatch, len(ids))
+		chunk, err := b.raw.LookupTransfersRaw(ids[i:end])
+		if err != nil {
+			return nil, fmt.Errorf("tb LookupTransfers: %w", err)
+		}
+		out = append(out, chunk...)
+	}
+	return out, nil
+}
+
 func (b *MicroBatcher) writeLoop() {
 	defer b.wg.Done()
 
