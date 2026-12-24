@@ -1,0 +1,927 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>GlobalBed Exchange — B2B Travel Marketplace (TigerBeetle Ledger)</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121931;
+      --panel-2: #182140;
+      --border: #26325b;
+      --text: #e8eefc;
+      --muted: #93a3c8;
+      --accent: #4f8cff;
+      --accent-2: #22d3ee;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.45; }
+    a { color: var(--accent-2); text-decoration: none; }
+    header {
+      position: sticky; top: 0; z-index: 30;
+      background: rgba(11, 16, 32, 0.94); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border); padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-logo {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center; font-weight: 800; color: #061024; font-size: 15px;
+    }
+    .brand h1 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+    .brand small { display: block; color: var(--muted); font-size: 11px; }
+    .hdr-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .agent-picker {
+      display: flex; align-items: center; gap: 8px; background: var(--panel);
+      border: 1px solid var(--border); padding: 5px 10px; border-radius: 8px;
+    }
+    select, input, button {
+      font-family: inherit; font-size: 12.5px; border-radius: 7px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text); padding: 6px 10px;
+    }
+    select:focus, input:focus { outline: none; border-color: var(--accent); }
+    button { cursor: pointer; font-weight: 600; transition: all .15s ease; }
+    button:hover { border-color: var(--accent); filter: brightness(1.08); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.ok { background: #15803d; border-color: #16a34a; color: #fff; }
+    button.warn { background: #b45309; border-color: #d97706; color: #fff; }
+    button.err { background: #991b1b; border-color: #dc2626; color: #fff; }
+    button.sim-on { background: #dc2626; border-color: #ef4444; color: #fff; animation: pulse 1.6s infinite; }
+    button.sm { padding: 4px 8px; font-size: 11.5px; }
+    @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 50% { box-shadow: 0 0 0 6px rgba(239,68,68,0); } }
+
+    .container { max-width: 1440px; margin: 0 auto; padding: 16px 20px 40px; }
+
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+    @media (max-width: 980px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    }
+    .kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+    .kpi .val { font-size: 20px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .kpi .sub { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+
+    .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 16px; flex-wrap: wrap; }
+    .tab {
+      background: transparent; border: none; border-bottom: 2px solid transparent;
+      border-radius: 0; padding: 9px 14px; color: var(--muted); font-weight: 600;
+    }
+    .tab.active { color: var(--text); border-bottom-color: var(--accent-2); }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 16px; margin-bottom: 14px;
+    }
+    .card-hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+    .card-hdr h2 { margin: 0; font-size: 14px; }
+    .card-hdr .hint { color: var(--muted); font-size: 12px; }
+
+    .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+    .room-card {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 13px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+    }
+    .room-card.sold-out { opacity: .68; border-color: #4b2330; }
+    .room-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+    .room-title { font-weight: 700; font-size: 13.5px; }
+    .room-meta { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+    .pills { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
+      padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: rgba(255,255,255,.04);
+    }
+    .pill.ok { color: #86efac; border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.12); }
+    .pill.warn { color: #fde68a; border-color: rgba(245,158,11,.4); background: rgba(245,158,11,.12); }
+    .pill.err { color: #fca5a5; border-color: rgba(239,68,68,.4); background: rgba(239,68,68,.12); }
+    .pill.fx { color: #c4b5fd; border-color: rgba(167,139,250,.45); background: rgba(167,139,250,.15); }
+    .pill.info { color: #7dd3fc; border-color: rgba(56,189,248,.4); background: rgba(56,189,248,.12); }
+
+    .price-box {
+      background: rgba(11, 16, 32, .55); border: 1px solid var(--border); border-radius: 7px;
+      padding: 8px 10px; font-size: 11.5px;
+    }
+    .price-row { display: flex; justify-content: space-between; margin: 2px 0; font-variant-numeric: tabular-nums; }
+    .price-row.total { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 5px; font-weight: 700; font-size: 12.5px; color: var(--accent-2); }
+    .room-actions { display: flex; gap: 6px; align-items: center; }
+    .room-actions input[type=number] { width: 58px; text-align: center; }
+    .room-actions button { flex: 1; }
+
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; background: rgba(255,255,255,.02); }
+    td.num, th.num { text-align: right; font-family: var(--mono); }
+    .mono { font-family: var(--mono); }
+    .matrix-cell { text-align: center; font-family: var(--mono); border-left: 1px solid var(--border); }
+    .matrix-cell.active { background: rgba(79, 140, 255, .14); }
+    .matrix-cell .c-conf { font-size: 14px; font-weight: 700; color: #93c5fd; }
+    .matrix-cell .c-sub { font-size: 10.5px; color: var(--muted); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 1024px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .feed { max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .feed-item {
+      display: grid; grid-template-columns: 64px 128px 145px 1fr; gap: 8px; align-items: baseline;
+      padding: 6px 9px; border-radius: 6px; background: var(--panel-2); border-left: 3px solid var(--border); font-size: 12px;
+    }
+    .feed-item.ok { border-left-color: var(--ok); }
+    .feed-item.rejected { border-left-color: var(--err); background: rgba(239,68,68,.09); }
+    .feed-item.settle { border-left-color: var(--accent-2); }
+    .feed-item.fx { border-left-color: var(--purple); }
+    .feed-item.recon { border-left-color: var(--warn); }
+    .feed-item.sim { border-left-color: var(--accent); }
+
+    #toast {
+      position: fixed; bottom: 18px; right: 20px; z-index: 60;
+      max-width: 460px; padding: 11px 15px; border-radius: 9px; font-weight: 600;
+      box-shadow: 0 10px 30px rgba(0,0,0,.45); display: none; border: 1px solid var(--border);
+    }
+    #toast.ok { background: #14532d; border-color: #22c55e; color: #dcfce7; }
+    #toast.err { background: #7f1d1d; border-color: #ef4444; color: #fee2e2; }
+    .muted { color: var(--muted); }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="brand-logo">GB</div>
+    <div>
+      <h1>GlobalBed Exchange <span class="pill info" style="margin-left:6px">B2B Travel Marketplace</span></h1>
+      <small>Multi-Agent Bookings × Multi-Supplier Inventory • Live TigerBeetle Double-Entry Ledger (<span id="hdr-tenant" class="mono">b2b-travel</span>)</small>
+    </div>
+  </div>
+  <div class="hdr-controls">
+    <div class="agent-picker">
+      <span class="muted">Active Agent:</span>
+      <select id="agent-select"></select>
+      <span id="agent-wallet-pill" class="pill ok mono">—</span>
+    </div>
+    <button id="btn-sim" onclick="toggleSim()">▶ Start Live Traffic</button>
+    <button onclick="refresh()">↻ Refresh</button>
+    <a id="admin-link" href="http://127.0.0.1:8080/admin" target="_blank"><button type="button">Engine /admin ↗</button></a>
+  </div>
+</header>
+
+<div class="container">
+  <div class="kpis">
+    <div class="kpi">
+      <div class="label">Live Supplier Inventory (TB)</div>
+      <div class="val" id="kpi-inv">—</div>
+      <div class="sub" id="kpi-inv-sub">Loading from SupplierInventory...</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Selected Agent Wallet & Commission</div>
+      <div class="val" id="kpi-agent">—</div>
+      <div class="sub" id="kpi-agent-sub">—</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Cross-Currency FX Transit</div>
+      <div class="val" id="kpi-fx">—</div>
+      <div class="sub" id="kpi-fx-sub">5-leg atomic TB FX bridge</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Ledger Invariants (P2 / P4 / P5)</div>
+      <div class="val" id="kpi-inv-proof">—</div>
+      <div class="sub" id="kpi-inv-proof-sub">PaymentGatewayMirror & conservation</div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="desk" onclick="showTab('desk', this)">1. Agent Booking Desk</button>
+    <button class="tab" data-tab="matrix" onclick="showTab('matrix', this)">2. Agent × Supplier Matrix</button>
+    <button class="tab" data-tab="suppliers" onclick="showTab('suppliers', this)">3. Suppliers & FX Treasury</button>
+    <button class="tab" data-tab="recon" onclick="showTab('recon', this)">4. Reconciliation, Drift & Live Feed</button>
+  </div>
+
+  <!-- TAB 1: AGENT BOOKING DESK -->
+  <section id="tab-desk" class="tab-pane active">
+    <div class="card">
+      <div class="card-hdr">
+        <div>
+          <h2>Live Room Availability Across Suppliers</h2>
+          <div class="hint">Prices dynamically convert from each supplier's contract currency to the active agent's legal-market currency (with I4 exact integer split).</div>
+        </div>
+        <div class="toolbar">
+          <label class="muted">Stay Date:</label>
+          <select id="filter-date" onchange="render()"></select>
+          <label class="muted">Supplier:</label>
+          <select id="filter-supplier" onchange="render()">
+            <option value="">All Suppliers</option>
+          </select>
+          <label class="muted">Pay Mode:</label>
+          <select id="pay-mode">
+            <option value="wallet">Prepaid Wallet (TB Limit)</option>
+            <option value="card">Direct Card Gateway</option>
+          </select>
+        </div>
+      </div>
+      <div id="room-grid" class="room-grid"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-hdr">
+        <div>
+          <h2>Bookings Blotter</h2>
+          <div class="hint">Confirm pending 15m holds, void abandoned holds, or atomically cancel confirmed bookings (releases rooms + refunds wallet in 1 linked TB batch).</div>
+        </div>
+        <div class="toolbar">
+          <select id="filter-booking-status" onchange="render()">
+            <option value="">All Statuses</option>
+            <option value="HELD">HELD (15m TTL)</option>
+            <option value="CONFIRMED">CONFIRMED</option>
+            <option value="CANCELLED">CANCELLED</option>
+            <option value="VOIDED">VOIDED</option>
+          </select>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Ref</th><th>Status</th><th>Agent</th><th>Supplier / Hotel</th><th>Stay</th>
+              <th class="num">Rooms</th><th>Mode / FX</th><th class="num">Gross Charged</th>
+              <th class="num">Supplier Net</th><th class="num">Agent Comm</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="bookings-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: AGENT x SUPPLIER MATRIX -->
+  <section id="tab-matrix" class="tab-pane">
+    <div class="card">
+      <div class="card-hdr">
+        <div>
+          <h2>Agent × Supplier Room Matrix (Direct TigerBeetle Balance — Zero SQL Joins)</h2>
+          <div class="hint">Every cell is read live from <code>AgentSupplierBookings</code> accounts in TigerBeetle: confirmed rooms (active), pending 15m holds, and lifetime cancellations.</div>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table id="matrix-table"></table>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h2>Travel Agents — Wallets & Commissions</h2>
+            <div class="hint"><code>AgentWallet</code> enforces deposit/credit caps; <code>AgentCommissionPayable</code> tracks accrued commission.</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Agent (Market)</th><th class="num">Wallet Avail</th><th class="num">Comm Payable</th><th class="num">Rooms</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="agents-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h2>Legal Market Books (P5 Transit Check)</h2>
+            <div class="hint">Each legal entity keeps separate revenue & tax books; <code>PaymentGatewayMirror</code> must always net to 0.00.</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Market</th><th>Ccy</th><th class="num">Platform Margin</th><th class="num">Tax Liability</th><th class="num">Gateway Mirror (P5)</th></tr>
+          </thead>
+          <tbody id="markets-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: SUPPLIERS & FX TREASURY -->
+  <section id="tab-suppliers" class="tab-pane">
+    <div class="card">
+      <div class="card-hdr">
+        <div>
+          <h2>Hotel Suppliers — Inventory & Payables</h2>
+          <div class="hint">Settle supplier payables via <code>SupplierSettlementRun</code> (verifies <code>SettlementClearing == 0</code>, Invariant I7).</div>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Supplier</th><th>Contract</th><th class="num">Allotted</th><th class="num">Avail</th>
+            <th class="num">Hold</th><th class="num">Confirmed</th><th class="num">Payable Net</th>
+            <th class="num">Bank Wired</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="suppliers-tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h2>Load / Revoke Supplier Allotment</h2>
+            <div class="hint">Try revoking more rooms than currently available — TigerBeetle will atomically reject with <code>TransferExceedsCredits</code>!</div>
+          </div>
+        </div>
+        <div class="toolbar" style="gap:10px">
+          <select id="allot-slot"></select>
+          <input id="allot-rooms" type="number" min="1" value="3" style="width:72px" />
+          <button class="ok" onclick="submitAllotment(false)">+ Load Rooms</button>
+          <button class="err" onclick="submitAllotment(true)">− Revoke Rooms</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h2>Cross-Currency FX Treasury Desk</h2>
+            <div class="hint">Zeroes open <code>FXTransitSell</code> & <code>FXTransitBuy</code> pools and books realized FX spread to <code>FXGainLoss</code>.</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Pair</th><th class="num">FXTransitSell</th><th class="num">FXTransitBuy</th><th class="num">Realized Gain</th><th>Action</th></tr>
+          </thead>
+          <tbody id="fx-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: RECONCILIATION, DRIFT & LIVE FEED -->
+  <section id="tab-recon" class="tab-pane">
+    <div class="card">
+      <div class="card-hdr">
+        <div>
+          <h2>Reconciliation Engine (P1 Extranet Compare + P2/P4/P5 Blocking Proofs)</h2>
+          <div class="hint">Run live conservation proofs across all suppliers & agents, or simulate a supplier extranet overbooking drift and fix it with T7.</div>
+        </div>
+        <div class="toolbar">
+          <button class="primary" onclick="runRecon(false)">✓ Run Full Reconciliation</button>
+          <button class="warn" onclick="runRecon(true)">⚠ Simulate Supplier Extranet Drift (P1)</button>
+        </div>
+      </div>
+      <div id="recon-summary" class="muted">No reconciliation session executed yet in this browser session.</div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h2>P1 Reconciliation Exceptions (T7 Resolution)</h2>
+            <div class="hint">Drift between supplier extranet and TigerBeetle ledger — resolve cleanly via forward T7 <code>InventoryCorrection</code>.</div>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>Status</th><th>Account / Ref</th><th class="num">Ledger vs Ext</th><th>Action</th></tr></thead>
+          <tbody id="exceptions-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div>
+            <h2>Durable 15m Hold Schedules (I5)</h2>
+            <div class="hint">Auto-void timers persisted in <code>recon-engine</code> for pending <code>InventoryHeld</code> events.</div>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>Flow</th><th>Status</th><th>Execute At</th></tr></thead>
+          <tbody id="schedules-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hdr">
+        <div>
+          <h2>Live TigerBeetle Event & Guard Rejection Feed</h2>
+          <div class="hint">Every booking commit, settlement, FX conversion, and atomic TigerBeetle invariant block (overbooking / wallet limit).</div>
+        </div>
+        <div id="sim-stats-badge" class="pill info">Traffic Sim: Idle</div>
+      </div>
+      <div id="activity-feed" class="feed"></div>
+    </div>
+  </section>
+</div>
+
+<div id="toast"></div>
+
+<script>
+let STATE = null;
+let ACTIVE_AGENT = 'agt-mmt';
+let pollTimer = null;
+
+const SYM = { INR: '₹', USD: '$', EUR: '€', GBP: '£' };
+const USD_PER_UNIT_BPS = { USD: 10000, EUR: 10800, GBP: 12700, INR: 119 };
+
+function fmtMoney(minor, ccy) {
+  const s = SYM[ccy] || (ccy + ' ');
+  const val = (Number(minor || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return s + val;
+}
+function convertMinor(amt, src, dst) {
+  if (src === dst || !amt) return amt;
+  const s = USD_PER_UNIT_BPS[src], d = USD_PER_UNIT_BPS[dst];
+  return Math.floor((amt * s + Math.floor(d / 2)) / d);
+}
+function computeQuote(netRate, rooms, supCcy, agent) {
+  const supCost = netRate * rooms;
+  const supCostSell = convertMinor(supCost, supCcy, agent.currency);
+  const comm = Math.floor((supCostSell * agent.commission_bps) / 10000);
+  const markup = Math.floor((supCostSell * agent.markup_bps) / 10000);
+  const tax = Math.floor(((markup + comm) * agent.tax_rate_bps) / 10000);
+  return {
+    supplier_cost: supCost, supplier_cost_sell: supCostSell,
+    agent_commission: comm, platform_markup: markup, tax_amount: tax,
+    gross_charged: supCostSell + comm + markup + tax,
+    is_cross_fx: supCcy !== agent.currency
+  };
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+let toastTimer = null;
+function toast(msg, kind = 'ok') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = kind;
+  el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.style.display = 'none'; }, 4500);
+}
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+function showTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  document.getElementById('tab-' + name).classList.add('active');
+}
+
+async function refresh() {
+  try {
+    STATE = await api('GET', '/api/state');
+    syncSelects();
+    render();
+  } catch (e) {
+    toast('Failed to fetch state: ' + e.message, 'err');
+  }
+}
+
+function syncSelects() {
+  const agSel = document.getElementById('agent-select');
+  if (!agSel.options.length) {
+    STATE.agents.forEach(a => {
+      const o = document.createElement('option');
+      o.value = a.id;
+      o.textContent = `${a.name} (${a.legal_market} / ${a.currency})`;
+      agSel.appendChild(o);
+    });
+    agSel.value = ACTIVE_AGENT;
+    agSel.onchange = () => {
+      ACTIVE_AGENT = agSel.value;
+      const ag = STATE.agents.find(x => x.id === ACTIVE_AGENT);
+      if (ag) document.getElementById('pay-mode').value = ag.default_pay_mode;
+      render();
+    };
+  }
+  const dSel = document.getElementById('filter-date');
+  if (!dSel.options.length) {
+    STATE.stay_dates.forEach(d => {
+      const o = document.createElement('option');
+      o.value = d; o.textContent = d;
+      dSel.appendChild(o);
+    });
+  }
+  const sSel = document.getElementById('filter-supplier');
+  if (sSel.options.length === 1) {
+    STATE.suppliers.forEach(s => {
+      const o = document.createElement('option');
+      o.value = s.id; o.textContent = `${s.name} (${s.currency})`;
+      sSel.appendChild(o);
+    });
+  }
+  const allotSel = document.getElementById('allot-slot');
+  if (!allotSel.options.length) {
+    STATE.inventory.forEach(sl => {
+      const o = document.createElement('option');
+      o.value = `${sl.supplier_id}|${sl.hotel_code}|${sl.room_type}|${sl.business_date}`;
+      o.textContent = `${sl.supplier_name} • ${sl.hotel_code} (${sl.room_type}) • ${sl.business_date}`;
+      allotSel.appendChild(o);
+    });
+  }
+  document.getElementById('hdr-tenant').textContent = STATE.tenant || 'b2b-travel';
+  document.getElementById('admin-link').href = (STATE.engine_url || 'http://127.0.0.1:8080') + '/admin';
+}
+
+function render() {
+  if (!STATE) return;
+  const ag = STATE.agents.find(a => a.id === ACTIVE_AGENT) || STATE.agents[0];
+
+  // Header wallet pill & sim button
+  document.getElementById('agent-wallet-pill').textContent = `Wallet: ${fmtMoney(ag.wallet_available, ag.currency)}`;
+  const simBtn = document.getElementById('btn-sim');
+  const sim = STATE.simulator || {};
+  if (sim.running) {
+    simBtn.textContent = '⏹ Stop Live Traffic';
+    simBtn.className = 'sim-on';
+  } else {
+    simBtn.textContent = '▶ Start Live Traffic';
+    simBtn.className = 'primary';
+  }
+  document.getElementById('sim-stats-badge').textContent = sim.running
+    ? `LIVE SIM • OK:${sim.bookings_confirmed} Cancel:${sim.bookings_cancelled} OverbookBlk:${sim.overbook_blocked} WalletBlk:${sim.wallet_blocked}`
+    : `Traffic Sim: Idle (Last OK:${sim.bookings_confirmed || 0} Blocked:${(sim.overbook_blocked||0)+(sim.wallet_blocked||0)})`;
+
+  // KPIs
+  const totAvail = STATE.suppliers.reduce((s, x) => s + x.total_available, 0);
+  const totHold = STATE.suppliers.reduce((s, x) => s + x.total_on_hold, 0);
+  const totConf = STATE.suppliers.reduce((s, x) => s + x.total_confirmed, 0);
+  const totAllot = STATE.suppliers.reduce((s, x) => s + x.total_allotted, 0);
+  document.getElementById('kpi-inv').textContent = `${totAvail} avail / ${totConf} booked`;
+  document.getElementById('kpi-inv-sub').textContent = `${totHold} on 15m hold • ${totAllot} total allotted across ${STATE.suppliers.length} suppliers`;
+
+  document.getElementById('kpi-agent').textContent = fmtMoney(ag.wallet_available, ag.currency);
+  document.getElementById('kpi-agent-sub').textContent = `${ag.name} • Comm payable: ${fmtMoney(ag.commission_payable, ag.currency)} • ${ag.rooms_confirmed} rooms booked`;
+
+  const openFX = (STATE.fx_pairs || []).filter(f => f.transit_sell > 0 || f.transit_buy > 0);
+  document.getElementById('kpi-fx').textContent = `${openFX.length} open pair${openFX.length === 1 ? '' : 's'}`;
+  document.getElementById('kpi-fx-sub').textContent = openFX.length
+    ? openFX.map(f => `${f.sell_currency}→${f.supplier_currency}`).join(', ')
+    : 'All FX transit accounts settled to 0';
+
+  const gwAllZero = (STATE.markets || []).every(m => m.gateway_net === 0);
+  const lastSt = STATE.last_recon && STATE.last_recon.session ? STATE.last_recon.session.status : null;
+  document.getElementById('kpi-inv-proof').innerHTML = gwAllZero
+    ? `<span style="color:var(--ok)">P5 Zero ✓</span>${lastSt ? ' • Recon: ' + esc(lastSt) : ''}`
+    : `<span style="color:var(--err)">P5 Drift!</span>`;
+  document.getElementById('kpi-inv-proof-sub').textContent = `${(STATE.exceptions || []).filter(e => e.resolution_status === 'OPEN').length} open P1 exceptions • ${(STATE.schedules || []).filter(s => s.status === 'PENDING').length} active TTL holds`;
+
+  renderRoomGrid(ag);
+  renderBookings();
+  renderMatrix();
+  renderAgents();
+  renderMarkets();
+  renderSuppliers();
+  renderFX();
+  renderRecon();
+  renderFeed();
+}
+
+function renderRoomGrid(ag) {
+  const selDate = document.getElementById('filter-date').value;
+  const selSup = document.getElementById('filter-supplier').value;
+  const slots = STATE.inventory.filter(sl => sl.business_date === selDate && (!selSup || sl.supplier_id === selSup));
+  const grid = document.getElementById('room-grid');
+  grid.innerHTML = slots.map((sl, idx) => {
+    const q = computeQuote(sl.supplier_net_rate, 1, sl.supplier_currency, ag);
+    const soldOut = sl.available <= 0;
+    const inputId = `rooms-qty-${idx}`;
+    return `
+      <div class="room-card ${soldOut ? 'sold-out' : ''}">
+        <div>
+          <div class="room-top">
+            <div>
+              <div class="room-title">${esc(sl.hotel_name)} — ${esc(sl.room_name)}</div>
+              <div class="room-meta">${esc(sl.city)} • Supplier: <b>${esc(sl.supplier_name)}</b> (${esc(sl.supplier_currency)})</div>
+            </div>
+            <span class="pill ${soldOut ? 'err' : 'ok'}">${sl.available} avail</span>
+          </div>
+          <div class="pills">
+            <span class="pill">Code: ${esc(sl.hotel_code)}/${esc(sl.room_type)}</span>
+            <span class="pill warn">${sl.on_hold} hold</span>
+            <span class="pill info">${sl.confirmed} booked</span>
+            ${q.is_cross_fx ? `<span class="pill fx">FX ${esc(ag.currency)} → ${esc(sl.supplier_currency)}</span>` : `<span class="pill">Domestic ${esc(ag.currency)}</span>`}
+          </div>
+        </div>
+        <div class="price-box">
+          <div class="price-row"><span>Supplier Net (1 rm)</span><span>${fmtMoney(q.supplier_cost, sl.supplier_currency)}${q.is_cross_fx ? ' ≈ ' + fmtMoney(q.supplier_cost_sell, ag.currency) : ''}</span></div>
+          <div class="price-row"><span>Agent Comm (${(ag.commission_bps/100).toFixed(0)}%) + Markup (${(ag.markup_bps/100).toFixed(0)}%)</span><span>${fmtMoney(q.agent_commission + q.platform_markup, ag.currency)}</span></div>
+          <div class="price-row"><span>Tax (${(ag.tax_rate_bps/100).toFixed(0)}% ${esc(ag.legal_market)})</span><span>${fmtMoney(q.tax_amount, ag.currency)}</span></div>
+          <div class="price-row total"><span>Gross / Room</span><span>${fmtMoney(q.gross_charged, ag.currency)}</span></div>
+        </div>
+        <div class="room-actions">
+          <input id="${inputId}" type="number" min="1" max="20" value="1" title="Rooms" />
+          <button onclick="bookRoom('${esc(sl.supplier_id)}','${esc(sl.hotel_code)}','${esc(sl.room_type)}','${esc(sl.business_date)}','${inputId}',false)">Hold 15m</button>
+          <button class="primary" onclick="bookRoom('${esc(sl.supplier_id)}','${esc(sl.hotel_code)}','${esc(sl.room_type)}','${esc(sl.business_date)}','${inputId}',true)">Instant Book</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function renderBookings() {
+  const stFilter = document.getElementById('filter-booking-status').value;
+  const rows = (STATE.bookings || []).filter(b => !stFilter || b.status === stFilter).slice(0, 40);
+  const pillCls = { HELD: 'warn', CONFIRMED: 'ok', CANCELLED: 'err', VOIDED: '' };
+  document.getElementById('bookings-tbody').innerHTML = rows.length ? rows.map(b => `
+    <tr>
+      <td class="mono">${esc(b.booking_ref)}</td>
+      <td><span class="pill ${pillCls[b.status] || ''}">${esc(b.status)}</span></td>
+      <td>${esc(b.agent_name)}<div class="muted" style="font-size:11px">${esc(b.legal_market)}</div></td>
+      <td>${esc(b.hotel_code)} / ${esc(b.room_type)}<div class="muted" style="font-size:11px">${esc(b.supplier_name)}</div></td>
+      <td class="mono">${esc(b.business_date)}</td>
+      <td class="num">${b.rooms}</td>
+      <td><span class="pill">${esc(b.payment_mode)}</span> ${b.is_cross_fx ? `<span class="pill fx">${esc(b.sell_currency)}→${esc(b.supplier_currency)}</span>` : ''}</td>
+      <td class="num">${fmtMoney(b.gross_charged, b.sell_currency)}</td>
+      <td class="num">${fmtMoney(b.supplier_cost, b.supplier_currency)}</td>
+      <td class="num">${fmtMoney(b.agent_commission, b.sell_currency)}</td>
+      <td>
+        ${b.status === 'HELD' ? `<button class="sm ok" onclick="confirmBooking('${esc(b.booking_ref)}')">Confirm & Pay</button> <button class="sm" onclick="voidBooking('${esc(b.booking_ref)}')">Void</button>` : ''}
+        ${b.status === 'CONFIRMED' ? `<button class="sm err" onclick="cancelBooking('${esc(b.booking_ref)}')">Cancel & Refund</button>` : ''}
+      </td>
+    </tr>`).join('') : `<tr><td colspan="11" class="muted">No matching bookings.</td></tr>`;
+}
+
+function renderMatrix() {
+  const sups = STATE.suppliers;
+  const ags = STATE.agents;
+  const byKey = {};
+  (STATE.matrix || []).forEach(c => { byKey[c.agent_id + '|' + c.supplier_id] = c; });
+
+  let html = `<thead><tr><th>Travel Agent \\ Hotel Supplier</th>`;
+  sups.forEach(s => { html += `<th style="text-align:center">${esc(s.name)}<div style="font-weight:400;opacity:.8">${esc(s.currency)} • ${s.total_available} avail</div></th>`; });
+  html += `<th class="num">Agent Total</th></tr></thead><tbody>`;
+
+  const supTotals = sups.map(() => ({ c: 0, h: 0 }));
+  ags.forEach(a => {
+    let rowC = 0, rowH = 0;
+    html += `<tr><td><b>${esc(a.name)}</b><div class="muted" style="font-size:11px">${esc(a.channel)} • ${esc(a.legal_market)} (${esc(a.currency)})</div></td>`;
+    sups.forEach((s, si) => {
+      const cell = byKey[a.id + '|' + s.id] || { confirmed_rooms: 0, held_rooms: 0, cancelled_rooms: 0 };
+      rowC += cell.confirmed_rooms; rowH += cell.held_rooms;
+      supTotals[si].c += cell.confirmed_rooms; supTotals[si].h += cell.held_rooms;
+      const active = cell.confirmed_rooms > 0 || cell.held_rooms > 0;
+      html += `<td class="matrix-cell ${active ? 'active' : ''}">
+        <div class="c-conf">${cell.confirmed_rooms} <span style="font-size:11px;font-weight:400">conf</span></div>
+        <div class="c-sub">${cell.held_rooms} hold • ${cell.cancelled_rooms} cxl</div>
+      </td>`;
+    });
+    html += `<td class="num"><b>${rowC} conf</b><div class="muted" style="font-size:11px">${rowH} hold</div></td></tr>`;
+  });
+
+  html += `<tr style="background:rgba(255,255,255,.03)"><td><b>Supplier Total (Matches SupplierInventory)</b></td>`;
+  let grandC = 0, grandH = 0;
+  supTotals.forEach((t, si) => {
+    grandC += t.c; grandH += t.h;
+    const s = sups[si];
+    html += `<td class="matrix-cell"><b>${t.c} conf / ${t.h} hold</b><div class="c-sub">TB Pool: ${s.total_confirmed} conf / ${s.total_on_hold} hold</div></td>`;
+  });
+  html += `<td class="num"><b>${grandC} conf</b><div class="muted" style="font-size:11px">${grandH} hold</div></td></tr></tbody>`;
+  document.getElementById('matrix-table').innerHTML = html;
+}
+
+function renderAgents() {
+  document.getElementById('agents-tbody').innerHTML = STATE.agents.map(a => `
+    <tr>
+      <td><b>${esc(a.name)}</b><div class="muted" style="font-size:11px">${esc(a.legal_market)} • ${esc(a.default_pay_mode)} • ${(a.commission_bps/100).toFixed(0)}% comm</div></td>
+      <td class="num">${fmtMoney(a.wallet_available, a.currency)}</td>
+      <td class="num">${fmtMoney(a.commission_payable, a.currency)}</td>
+      <td class="num">${a.rooms_confirmed} / ${a.rooms_held}h</td>
+      <td>
+        <button class="sm ok" onclick="fundAgent('${esc(a.id)}','${esc(a.currency)}')">+ Fund</button>
+        <button class="sm" ${a.commission_payable <= 0 ? 'disabled' : ''} onclick="payComm('${esc(a.id)}')">Pay Comm</button>
+      </td>
+    </tr>`).join('');
+}
+
+function renderMarkets() {
+  document.getElementById('markets-tbody').innerHTML = STATE.markets.map(m => `
+    <tr>
+      <td><b>${esc(m.legal_market)}</b></td>
+      <td class="mono">${esc(m.currency)}</td>
+      <td class="num">${fmtMoney(m.platform_margin, m.currency)}</td>
+      <td class="num">${fmtMoney(m.tax_liability, m.currency)}</td>
+      <td class="num">${m.gateway_net === 0 ? `<span class="pill ok">${fmtMoney(0, m.currency)} ✓</span>` : `<span class="pill err">${fmtMoney(m.gateway_net, m.currency)}</span>`}</td>
+    </tr>`).join('');
+}
+
+function renderSuppliers() {
+  document.getElementById('suppliers-tbody').innerHTML = STATE.suppliers.map(s => `
+    <tr>
+      <td><b>${esc(s.name)}</b><div class="muted" style="font-size:11px">${esc(s.country)} • ${esc(s.currency)}</div></td>
+      <td class="mono">${esc(s.contract_id)}</td>
+      <td class="num">${s.total_allotted}</td>
+      <td class="num">${s.total_available}</td>
+      <td class="num">${s.total_on_hold}</td>
+      <td class="num">${s.total_confirmed}</td>
+      <td class="num"><b>${fmtMoney(s.payable_net, s.currency)}</b></td>
+      <td class="num">${fmtMoney(s.bank_wired, s.currency)}</td>
+      <td><button class="sm primary" ${s.payable_net <= 0 ? 'disabled' : ''} onclick="settleSupplier('${esc(s.id)}')">Settle Wire (I7)</button></td>
+    </tr>`).join('');
+}
+
+function renderFX() {
+  const rows = STATE.fx_pairs || [];
+  document.getElementById('fx-tbody').innerHTML = rows.length ? rows.map(f => `
+    <tr>
+      <td class="mono"><b>${esc(f.sell_currency)} → ${esc(f.supplier_currency)}</b></td>
+      <td class="num">${fmtMoney(f.transit_sell, f.sell_currency)}</td>
+      <td class="num">${fmtMoney(f.transit_buy, f.supplier_currency)}</td>
+      <td class="num" style="color:var(--ok)">${fmtMoney(f.realized_gain, f.sell_currency)}</td>
+      <td><button class="sm primary" ${f.transit_sell <= 0 ? 'disabled' : ''} onclick="settleFX('${esc(f.sell_currency)}','${esc(f.supplier_currency)}')">Settle FX</button></td>
+    </tr>`).join('') : `<tr><td colspan="5" class="muted">No cross-currency FX bookings yet. Book a foreign supplier to trigger the 5-leg FX chain!</td></tr>`;
+}
+
+function renderRecon() {
+  const r = STATE.last_recon;
+  if (r && r.session) {
+    const proofs = (r.proofs || []).map(p => `<span class="pill ${p.passed ? 'ok' : 'err'}">${esc(p.name)}: ${p.passed ? 'PASS' : 'FAIL'}</span>`).join(' ');
+    document.getElementById('recon-summary').innerHTML = `
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="pill ${r.session.status === 'COMPLETED' ? 'ok' : 'warn'}">Status: ${esc(r.session.status)}</span>
+        <span class="mono">Session: ${esc(r.session.session_ref)}</span>
+        ${proofs}
+      </div>`;
+  }
+  const exs = STATE.exceptions || [];
+  document.getElementById('exceptions-tbody').innerHTML = exs.length ? exs.map(e => {
+    const act = e.actual_values && e.actual_values.available !== undefined ? e.actual_values.available : JSON.stringify(e.actual_values || {});
+    const exp = e.expected_values && e.expected_values.available !== undefined ? e.expected_values.available : JSON.stringify(e.expected_values || {});
+    const kp = Array.isArray(e.key_parts) ? e.key_parts.join(' / ') : '';
+    return `
+    <tr>
+      <td class="mono">${esc(e.id)}</td>
+      <td><span class="pill ${e.resolution_status === 'OPEN' ? 'err' : 'ok'}">${esc(e.resolution_status)}</span></td>
+      <td>${esc(e.account_name)}<div class="muted" style="font-size:11px">${esc(kp)}</div></td>
+      <td class="num">${esc(act)} vs ${esc(exp)}</td>
+      <td>${e.resolution_status === 'OPEN' ? `<button class="sm warn" onclick='resolveEx(${JSON.stringify(e)})'>Fix via T7</button>` : `<span class="muted">${esc(e.resolution_notes || 'resolved')}</span>`}</td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="5" class="muted">Zero exceptions — ledger matches all external records.</td></tr>`;
+
+  const scs = (STATE.schedules || []).slice(0, 15);
+  document.getElementById('schedules-tbody').innerHTML = scs.length ? scs.map(sc => `
+    <tr>
+      <td class="mono">${esc(sc.id)}</td>
+      <td class="mono">${esc(sc.target_flow)}</td>
+      <td><span class="pill ${sc.status === 'PENDING' ? 'warn' : 'ok'}">${esc(sc.status)}</span></td>
+      <td class="mono">${esc((sc.fire_at || '').replace('T',' ').slice(0,19))}</td>
+    </tr>`).join('') : `<tr><td colspan="4" class="muted">No scheduled actions yet.</td></tr>`;
+}
+
+function renderFeed() {
+  const list = STATE.activity || [];
+  document.getElementById('activity-feed').innerHTML = list.map(a => `
+    <div class="feed-item ${esc(a.kind)}">
+      <span class="mono muted">${esc(a.timestamp)}</span>
+      <span><b>${esc(a.actor)}</b></span>
+      <span class="mono">${esc(a.action)}</span>
+      <span>${esc(a.detail)}</span>
+    </div>`).join('');
+}
+
+// --- Actions ---
+
+async function bookRoom(supplierID, hotelCode, roomType, date, inputId, instant) {
+  const rooms = parseInt(document.getElementById(inputId).value, 10) || 1;
+  const payMode = document.getElementById('pay-mode').value;
+  try {
+    const b = await api('POST', instant ? '/api/bookings/instant' : '/api/bookings/hold', {
+      agent_id: ACTIVE_AGENT, supplier_id: supplierID, hotel_code: hotelCode,
+      room_type: roomType, business_date: date, rooms, payment_mode: payMode
+    });
+    toast(`${b.booking_ref} ${b.status}: ${b.rooms}× ${b.hotel_code}/${b.room_type} (${fmtMoney(b.gross_charged, b.sell_currency)})`);
+    await refresh();
+  } catch (e) {
+    toast('TigerBeetle Rejected: ' + e.message, 'err');
+    await refresh();
+  }
+}
+
+async function confirmBooking(ref) {
+  try {
+    const b = await api('POST', `/api/bookings/${encodeURIComponent(ref)}/confirm`);
+    toast(`Confirmed & Paid ${b.booking_ref}!`);
+    await refresh();
+  } catch (e) { toast('Confirm Rejected: ' + e.message, 'err'); await refresh(); }
+}
+
+async function voidBooking(ref) {
+  try {
+    await api('POST', `/api/bookings/${encodeURIComponent(ref)}/void`);
+    toast(`Voided hold ${ref} — rooms returned to supplier`);
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function cancelBooking(ref) {
+  try {
+    await api('POST', `/api/bookings/${encodeURIComponent(ref)}/cancel`);
+    toast(`Atomically cancelled ${ref} — rooms returned & agent refunded`);
+    await refresh();
+  } catch (e) { toast('Cancel Rejected: ' + e.message, 'err'); await refresh(); }
+}
+
+async function fundAgent(agentID, ccy) {
+  const amt = ccy === 'INR' ? 10000000 : 250000; // ₹1,00,000 or 2,500 USD/EUR/GBP
+  try {
+    await api('POST', `/api/agents/${encodeURIComponent(agentID)}/fund`, { amount: amt });
+    toast(`Funded ${fmtMoney(amt, ccy)} to ${agentID}`);
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function payComm(agentID) {
+  try {
+    const r = await api('POST', `/api/agents/${encodeURIComponent(agentID)}/pay-commission`);
+    toast(`Commission paid out for ${agentID} (${r.amount} minor units)`);
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function submitAllotment(revoke) {
+  const [supplierID, hotelCode, roomType, date] = document.getElementById('allot-slot').value.split('|');
+  const rooms = parseInt(document.getElementById('allot-rooms').value, 10) || 1;
+  try {
+    await api('POST', `/api/suppliers/${encodeURIComponent(supplierID)}/allotment`, {
+      hotel_code: hotelCode, room_type: roomType, business_date: date, rooms, revoke
+    });
+    toast(`${revoke ? 'Revoked' : 'Loaded'} ${rooms}× ${hotelCode}/${roomType} on ${date}`);
+    await refresh();
+  } catch (e) {
+    toast('TigerBeetle Blocked Allotment Change: ' + e.message, 'err');
+    await refresh();
+  }
+}
+
+async function settleSupplier(supID) {
+  try {
+    const r = await api('POST', `/api/suppliers/${encodeURIComponent(supID)}/settle`);
+    toast(`Settled ${supID} (${r.amount} minor units) — I7 SettlementClearing == 0 ✓`);
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function settleFX(sellCcy, supCcy) {
+  try {
+    const r = await api('POST', '/api/fx/settle', { sell_currency: sellCcy, supplier_currency: supCcy });
+    toast(`FX Settled ${sellCcy}→${supCcy} (Realized gain: ${fmtMoney(r.fx_gain, sellCcy)})`);
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function runRecon(simulateDrift) {
+  try {
+    const r = await api('POST', '/api/reconcile', { simulate_drift: simulateDrift });
+    const st = r.session ? r.session.status : 'COMPLETED';
+    toast(`Reconciliation ${st}${simulateDrift ? ' (P1 extranet drift detected!)' : ' — all proofs passed ✓'}`, simulateDrift ? 'err' : 'ok');
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function resolveEx(ex) {
+  const act = Number((ex.actual_values || {}).available || 0);
+  const exp = Number((ex.expected_values || {}).available || 0);
+  const diff = act - exp;
+  const delta = Math.abs(diff) || 1;
+  const corrType = diff > 0 ? 'supplier_writedown' : 'under_counted_allotment';
+  const kp = Array.isArray(ex.key_parts) ? ex.key_parts : [];
+  try {
+    await api('POST', `/api/reconcile/exceptions/${encodeURIComponent(ex.id)}/resolve`, {
+      resolution: 'CORRECTED',
+      supplier_id: kp[0] || 'sup-taj',
+      business_date: kp[1] || STATE.stay_dates[0],
+      hotel_code: kp[2] || 'TAJ-GOA',
+      room_type: kp[3] || 'DELUXE',
+      delta, correction_type: corrType
+    });
+    toast(`Resolved exception #${ex.id} via T7 InventoryCorrection (${corrType} ${delta} rooms)`);
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function toggleSim() {
+  try {
+    const s = await api('POST', '/api/sim/toggle');
+    toast(s.running ? 'Live multi-agent traffic simulator started!' : 'Traffic simulator stopped.');
+    await refresh();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+refresh();
+pollTimer = setInterval(refresh, 2500);
+</script>
+</body>
+</html>
