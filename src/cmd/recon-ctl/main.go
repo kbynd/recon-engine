@@ -9,8 +9,9 @@
 //	recon-ctl diff     <old-config-dir> <new-config-dir>
 //	recon-ctl openapi  [--tenant=<id>] [--version=3.0.3|3.1.0] <config-dir>
 //	recon-ctl migrate  [--dry-run --config=<dir>] [--engine=<url>] [--tenant=<id>] <manifest.json>
-//	recon-ctl onboard  [--engine=<url>] [--admin-key=<key>] [--issue-key=<name>] [--migrate=<file>] <tenant-id> <config-dir>
-//	recon-ctl upgrade  [--engine=<url>] [--admin-key=<key>] [--dry-run] <tenant-id> <new-config-dir>
+//	recon-ctl onboard   [--engine=<url>] [--admin-key=<key>] [--issue-key=<name>] [--migrate=<file>] <tenant-id> <config-dir>
+//	recon-ctl upgrade   [--engine=<url>] [--admin-key=<key>] [--dry-run] <tenant-id> <new-config-dir>
+//	recon-ctl dr-replay --tenant=<id> (--db=<dsn> | --file=<events.jsonl>) [--engine=<url>] [--api-key=<key>]
 package main
 
 import (
@@ -52,6 +53,8 @@ func main() {
 		os.Exit(cmdOnboard(os.Args[2:]))
 	case "upgrade":
 		os.Exit(cmdUpgrade(os.Args[2:]))
+	case "dr-replay":
+		os.Exit(cmdDRReplay(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", cmd)
 		usage()
@@ -70,7 +73,8 @@ Commands:
   openapi  [flags] <dir>    Emit OpenAPI 3.0.3/3.1.0 JSON for oapi-codegen / openapi-typescript SDK generation
   migrate  [flags] <file>            Seed opening balances from a staged JSON manifest (idempotent + P1 cutover gate)
   onboard  [flags] <tenant> <dir>    Validate, test, register tenant live, issue API key, and run cutover migration
-  upgrade  [flags] <tenant> <dir>    Validate, diff, simulate, and hot-swap an existing tenant config (blocks BREAKING)`)
+  upgrade   [flags] <tenant> <dir>    Validate, diff, simulate, and hot-swap an existing tenant config (blocks BREAKING)
+  dr-replay [flags]                   Replay committed Postgres/JSONL ledger_events into a DR TigerBeetle cluster + verify proofs`)
 }
 
 func cmdOpenAPI(args []string) int {

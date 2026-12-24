@@ -236,6 +236,12 @@ func (s *Server) withDefault(fn http.HandlerFunc) http.HandlerFunc {
 func (s *Server) resolveTenant(w http.ResponseWriter, r *http.Request) (*Runtime, bool) {
 	tid := r.PathValue("tenant")
 	rt, ok := s.reg.Get(tid)
+	if !ok && s.platform != nil {
+		// On-demand multi-pod catch-up: if a sibling pod just onboarded this tenant,
+		// sync immediately from the shared PlatformStore so there is zero 404 window.
+		_, _ = s.reg.SyncFromStore(r.Context(), s.platform)
+		rt, ok = s.reg.Get(tid)
+	}
 	if !ok {
 		writeStructuredErr(w, r, http.StatusNotFound, "unknown_tenant", "unknown tenant: "+tid)
 		return nil, false

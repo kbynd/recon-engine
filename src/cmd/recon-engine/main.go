@@ -71,6 +71,7 @@ func main() {
 	cdcStream     := flag.String("cdc-stream", "RECON_CDC", "NATS JetStream outbound CDC stream name")
 	schedPoll     := flag.Duration("sched-poll", 5*time.Second, "durable TTL scheduler poll interval")
 	sweepPoll     := flag.Duration("sweep-poll", 15*time.Second, "pending-event crash recovery sweeper poll interval")
+	syncPoll      := flag.Duration("sync-poll", 5*time.Second, "multi-pod tenant/config sync poll interval")
 	logFormat     := flag.String("log-format", "json", "structured request log format: json | text | off")
 	enablePprof   := flag.Bool("pprof", false, "expose /debug/pprof/* endpoints for load profiling")
 	flag.Parse()
@@ -207,9 +208,11 @@ func main() {
 			len(active.Spec.Flows), len(active.Spec.Accounts), len(active.Spec.Tables))
 	}
 
-	// 4. Start multi-tenant durable TTL scheduler (I5) & PendingSweeper (Window A/B crash recovery).
+	// 4. Start multi-tenant durable TTL scheduler (I5), PendingSweeper (Window A/B
+	// crash recovery), and multi-pod tenant/config sync loop.
 	go reg.RunSchedulers(ctx)
 	go reg.RunSweepers(ctx, *sweepPoll)
+	go reg.RunStoreSync(ctx, platformStore, *syncPoll)
 
 	// 5. Optional NATS JetStream multi-tenant worker + CDC outbox relay.
 	if *natsURL != "" {

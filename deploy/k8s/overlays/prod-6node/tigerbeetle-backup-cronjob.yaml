@@ -1,0 +1,106 @@
+# Quiesced-Replica TigerBeetle DR Backup CronJob (6-Node Cluster Only)
+#
+# NEVER snapshot a running TigerBeetle datafile (in-flight io_uring / O_DIRECT writes).
+# This job safely verifies all 6 replicas are Ready, scales down replica 5 cleanly
+# (leaving 5/6 VSR quorum healthy with 1 failure margin), triggers a VolumeSnapshot
+# of PVC tb-data-tigerbeetle-5, waits for snapshot readiness, and scales back to 6
+# so VSR catches replica 5 up automatically.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tb-backup-operator
+  namespace: recon-prod
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tb-backup-operator
+  namespace: recon-prod
+rules:
+  - apiGroups: ["apps"]
+    resources: ["statefulsets", "statefulsets/scale"]
+    resourceNames: ["tigerbeetle"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["create", "get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tb-backup-operator
+  namespace: recon-prod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tb-backup-operator
+subjects:
+  - kind: ServiceAccount
+    name: tb-backup-operator
+    namespace: recon-prod
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tigerbeetle-quiesced-snapshot
+  namespace: recon-prod
+spec:
+  schedule: "0 2 * * *" # Daily at 02:00 UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: tb-backup-operator
+          restartPolicy: Never
+          containers:
+            - name: snapshot
+              image: bitnami/kubectl:1.31
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  READY="$(kubectl get statefulset tigerbeetle -n recon-prod -o jsonpath='{.status.readyReplicas}')"
+                  if [ "${READY:-0}" -ne 6 ]; then
+                    echo "ABORT: refusing backup because only ${READY:-0}/6 TigerBeetle replicas are Ready" >&2
+                    exit 1
+                  fi
+
+                  trap 'echo "Restoring tigerbeetle StatefulSet to 6 replicas..."; kubectl scale statefulset tigerbeetle -n recon-prod --replicas=6' EXIT
+
+                  echo "==> Quiescing tigerbeetle-5 (5/6 VSR quorum remains active)..."
+                  kubectl scale statefulset tigerbeetle -n recon-prod --replicas=5
+                  kubectl wait --for=delete pod/tigerbeetle-5 -n recon-prod --timeout=120s
+
+                  SNAP="tb-replica5-$(date -u +%Y%m%d-%H%M%S)"
+                  echo "==> Creating VolumeSnapshot ${SNAP} from quiescent PVC tb-data-tigerbeetle-5..."
+                  kubectl apply -f - <<EOF
+                  apiVersion: snapshot.storage.k8s.io/v1
+                  kind: VolumeSnapshot
+                  metadata:
+                    name: ${SNAP}
+                    namespace: recon-prod
+                  spec:
+                    volumeSnapshotClassName: csi-snapclass
+                    source:
+                      persistentVolumeClaimName: tb-data-tigerbeetle-5
+                  EOF
+
+                  for i in $(seq 1 60); do
+                    OK="$(kubectl get volumesnapshot "${SNAP}" -n recon-prod -o jsonpath='{.status.readyToUse}' 2>/dev/null || true)"
+                    if [ "${OK}" = "true" ]; then
+                      echo "==> Snapshot ${SNAP} readyToUse=true!"
+                      break
+                    fi
+                    sleep 5
+                  done
+                  if [ "${OK}" != "true" ]; then
+                    echo "ERROR: Snapshot ${SNAP} did not become ready within 5m" >&2
+                    exit 1
+                  fi

@@ -228,6 +228,76 @@ func (r *Registry) BootstrapFromStore(ctx context.Context, ps corestore.Platform
 	return restored, nil
 }
 
+// SyncStats summarizes one multi-pod Registry.SyncFromStore pass.
+type SyncStats struct {
+	TenantsAdded int
+	ConfigsSwapped int
+}
+
+// SyncFromStore reconciles this pod's in-memory tenant registry with the shared
+// PlatformStore (e.g. PostgreSQL). Any tenant onboarded on a sibling pod is
+// registered locally, and any tenant whose ACTIVE config hash changed on a
+// sibling pod is atomically hot-swapped via SwapEngine (zero restart).
+func (r *Registry) SyncFromStore(ctx context.Context, ps corestore.PlatformStore) (SyncStats, error) {
+	var stats SyncStats
+	if ps == nil {
+		return stats, nil
+	}
+	activeTenants, err := ps.ListActiveTenants(ctx)
+	if err != nil {
+		return stats, fmt.Errorf("sync list active tenants: %w", err)
+	}
+	sort.Slice(activeTenants, func(i, j int) bool {
+		return activeTenants[i].TenantID < activeTenants[j].TenantID
+	})
+	for _, tc := range activeTenants {
+		rt, exists := r.Get(tc.TenantID)
+		if !exists {
+			if _, err := r.Register(ctx, tc.TenantID, tc.CUESource); err != nil {
+				// Ignore benign race if another goroutine registered simultaneously.
+				if _, nowExists := r.Get(tc.TenantID); !nowExists {
+					return stats, fmt.Errorf("sync register tenant %q: %w", tc.TenantID, err)
+				}
+				continue
+			}
+			stats.TenantsAdded++
+			continue
+		}
+		if tc.ContentHash != "" && rt.Admin.ActiveHash() != tc.ContentHash {
+			swapped, err := rt.Admin.SyncActive(tc.ContentHash, tc.CUESource)
+			if err != nil {
+				return stats, fmt.Errorf("sync hot-swap tenant %q: %w", tc.TenantID, err)
+			}
+			if swapped {
+				stats.ConfigsSwapped++
+			}
+		}
+	}
+	return stats, nil
+}
+
+// RunStoreSync periodically calls SyncFromStore until ctx is cancelled so
+// multiple recon-engine pods converge automatically on tenant onboarding and
+// Option B live config activations.
+func (r *Registry) RunStoreSync(ctx context.Context, ps corestore.PlatformStore, interval time.Duration) {
+	if ps == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_, _ = r.SyncFromStore(ctx, ps)
+		}
+	}
+}
+
 // RunSweepers periodically runs PendingSweeper across all registered tenants
 // to heal Window B crashes (TB committed, PG still PENDING) and clean up
 // Window A abandoned rows.

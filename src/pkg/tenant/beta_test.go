@@ -373,3 +373,84 @@ flows: {
 		t.Fatalf("restored ES market BookingPaid failed (%d): %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestBeta_MultiPodSyncOnboardingAndHotSwap proves that two independent
+// recon-engine pods sharing one PlatformStore converge automatically:
+//  1. A tenant onboarded on Pod 0 is immediately routable on Pod 1 (zero 404).
+//  2. A live Option B config hot-swap activated on Pod 0 is picked up by Pod 1
+//     via Registry.SyncFromStore without restarting Pod 1.
+func TestBeta_MultiPodSyncOnboardingAndHotSwap(t *testing.T) {
+	ctx := context.Background()
+	sharedSim := executor.NewSimBackend(engine.NewSimulator())
+	platform := corestore.NewMemoryPlatformStore()
+
+	newPod := func() (*tenant.Registry, *tenant.Server) {
+		reg := tenant.NewRegistry(
+			func(string) executor.LedgerBackend { return sharedSim },
+			func(tid string) corestore.Repository { return platform.ForTenant(tid) },
+			5*time.Second,
+		)
+		srv := tenant.NewServerWithOptions(reg, tenant.ServerOptions{Platform: platform})
+		return reg, srv
+	}
+
+	reg0, srv0 := newPod()
+	reg1, srv1 := newPod()
+
+	if _, err := reg0.RegisterDir(ctx, "travel-in", "../../../configs/travel"); err != nil {
+		t.Fatalf("pod0 register travel-in: %v", err)
+	}
+	// Pod 1 bootstraps initial travel-in before any live changes.
+	if _, err := reg1.BootstrapFromStore(ctx, platform); err != nil {
+		t.Fatalf("pod1 bootstrap: %v", err)
+	}
+
+	// 1. Onboard a brand-new tenant "freight" on Pod 0 ONLY.
+	rec := doAuthReq(t, srv0, "POST", "/v1/admin/tenants/freight", "", map[string]any{"cue_source": freightEscrowCUE}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("pod0 register freight failed (%d): %s", rec.Code, rec.Body.String())
+	}
+
+	// Send traffic for "freight" directly to Pod 1 WITHOUT restarting Pod 1 or waiting for poll!
+	rec = doAuthReq(t, srv1, "POST", "/v1/tenants/freight/commands/LockEscrow", "", map[string]any{
+		"shipper_id": "SHP-HA", "shipment_id": "LOAD-HA-1", "amount": 25000,
+	}, map[string]string{"X-Event-Id": "9101"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pod1 on-demand sync for freight failed (%d): %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Hot-swap travel-in on Pod 0 to add Spain (ES) market.
+	travelCUE, err := spec.ReadDirSource("../../../configs/travel")
+	if err != nil {
+		t.Fatalf("read travel CUE: %v", err)
+	}
+	updatedCUE := strings.Replace(travelCUE,
+		`GB: { currency: "GBP", tax_tier: "2000", tax_type: "VAT" }`,
+		`GB: { currency: "GBP", tax_tier: "2000", tax_type: "VAT" }`+"\n\t\t"+`ES: { currency: "EUR", tax_tier: "2100", tax_type: "VAT" }`,
+		1,
+	)
+	rec = doAuthReq(t, srv0, "POST", "/v1/tenants/travel-in/admin/configs/activate", "", map[string]any{"cue_source": updatedCUE}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pod0 activate ES failed (%d): %s", rec.Code, rec.Body.String())
+	}
+
+	// Trigger Pod 1's periodic SyncFromStore and verify Pod 1 hot-swaps travel-in!
+	stats, err := reg1.SyncFromStore(ctx, platform)
+	if err != nil {
+		t.Fatalf("pod1 SyncFromStore: %v", err)
+	}
+	if stats.ConfigsSwapped != 1 {
+		t.Fatalf("expected pod1 ConfigsSwapped=1, got %+v", stats)
+	}
+
+	// Pod 1 must now accept ES market bookings immediately.
+	rec = doAuthReq(t, srv1, "POST", "/v1/tenants/travel-in/commands/BookingPaid", "", map[string]any{
+		"booking_ref": "BK-ES-POD1", "legal_market": "ES", "vendor_id": "V1", "vendor_currency": "EUR",
+		"correlated_event_id": 9202,
+		"gross_collected": 12100, "vendor_cost_sell": 8000, "markup_amount": 2000, "tax_amount": 2100,
+		"vendor_cost": 8000, "booking_date": "2026-11-01",
+	}, map[string]string{"X-Event-Id": "9202"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pod1 ES BookingPaid after SyncFromStore failed (%d): %s", rec.Code, rec.Body.String())
+	}
+}

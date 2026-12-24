@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recon-engine-config
+  namespace: recon-prod
+data:
+  TB_ADDR: "tigerbeetle-0.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-1.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-2.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-3.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-4.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-5.tigerbeetle-headless.recon-prod.svc.cluster.local:3000"
+  SYNC_POLL: "5s"

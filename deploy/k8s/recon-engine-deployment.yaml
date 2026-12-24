@@ -75,6 +75,7 @@ spec:
             - --db-max-conns=$(DB_MAX_CONNS)
             - --sched-poll=$(SCHED_POLL)
             - --sweep-poll=$(SWEEP_POLL)
+            - --sync-poll=$(SYNC_POLL)
             - --log-format=$(LOG_FORMAT)
           envFrom:
             - configMapRef:

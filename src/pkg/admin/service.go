@@ -280,6 +280,36 @@ func (s *Service) Activate(ctx context.Context, cueSource string, allowBreaking 
 	return vr, nil
 }
 
+// ActiveHash returns the content hash of the currently active config in memory.
+func (s *Service) ActiveHash() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activeHash
+}
+
+// SyncActive checks whether contentHash differs from the in-memory active config
+// and, if so, compiles cueSource and atomically hot-swaps the Executor without
+// rewriting Postgres. Used by Registry.SyncFromStore for multi-pod HA convergence.
+func (s *Service) SyncActive(contentHash, cueSource string) (bool, error) {
+	s.mu.RLock()
+	if s.activeHash == contentHash {
+		s.mu.RUnlock()
+		return false, nil
+	}
+	s.mu.RUnlock()
+
+	loaded, eng, err := loadAndCompileString(s.tenantID, cueSource)
+	if err != nil {
+		return false, err
+	}
+	s.exec.SwapEngine(eng)
+	s.mu.Lock()
+	s.activeHash = loaded.ContentHash
+	s.activeCUE = cueSource
+	s.mu.Unlock()
+	return true, nil
+}
+
 func loadAndCompileString(tenantID, cueSource string) (*spec.LoadResult, *engine.Engine, error) {
 	loaded, err := spec.LoadString(cueSource)
 	if err != nil {

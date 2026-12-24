@@ -132,10 +132,23 @@ RECON_ADMIN_KEY="..." recon-ctl upgrade \
 ### RPO / RTO Targets
 | Component | HA Mechanism | Backup / Recovery Strategy | Target RPO / RTO |
 |---|---|---|---|
-| **TigerBeetle** | 3-replica (or 6-replica) VSR consensus across 3 AZs | 1 replica loss (3-node) or 2 replica loss (6-node) self-heals automatically with zero data loss; scheduled volume snapshots of a stopped/quiesced standby replica for regional DR | **RPO = 0** (in-region quorum), **RTO < 30s** |
+| **TigerBeetle** | 6-replica VSR consensus across 3 AZs ([`prod-6node/`](../deploy/k8s/overlays/prod-6node/)) | Tolerates 2 simultaneous failures; daily quiesced-replica CSI VolumeSnapshot via [`tigerbeetle-backup-cronjob.yaml`](../deploy/k8s/overlays/prod-6node/tigerbeetle-backup-cronjob.yaml) + deterministic cross-region `recon-ctl dr-replay` | **RPO = 0** (in-region quorum), **RTO < 30s** |
 | **PostgreSQL** | Primary + synchronous standby + continuous WAL archiving (PITR) | Base backups daily + continuous WAL shipping; `PendingSweeper` reconciles any in-flight TB↔PG crash gap via `LookupTransfers` on startup | **RPO = 0**, **RTO < 2m** |
-| **NATS JetStream** | 3-node R3 replicated streams | Outbox table (`tb_cdc_outbox`) in Postgres is the durable source of truth; relay replays unpublished events cleanly | **RPO = 0**, **RTO < 1m** |
-| **`recon-engine`** | Stateless 3..10 pod Deployment | `BootstrapFromStore` restores all active tenants & config versions from Postgres automatically on restart | **RPO = 0**, **RTO < 15s** |
+| **NATS JetStream** | 3-node R3 replicated streams | Outbox table (`tb_cdc_outbox`) in Postgres is the durable source of truth; `OutboxRelay` uses `nats.MsgId` deduplication | **RPO = 0**, **RTO < 1m** |
+| **`recon-engine`** | Stateless 3..10 pod Deployment | `BootstrapFromStore` restores active tenants on restart; `Registry.SyncFromStore` (`--sync-poll=5s`) + on-demand `resolveTenant` sync propagates new tenants & hot-swaps across all pods with zero restart | **RPO = 0**, **RTO < 15s** |
+
+### Cross-Region DR Failover Runbook
+1. Promote the Region B PostgreSQL standby to primary.
+2. Point `recon-engine` in Region B at the warm DR TigerBeetle cluster and promoted Postgres (`BootstrapFromStore` restores all active tenants).
+3. Replay committed events since the last DR checkpoint (or full history for a cold TB cluster) in strict causal order:
+   ```bash
+   RECON_API_KEY="rcn_..." recon-ctl dr-replay \
+     --db="$REGION_B_DATABASE_URL" \
+     --engine=https://recon-dr.internal \
+     --tenant=acme-prod \
+     --since=2026-12-24T00:00:00Z
+   ```
+   Every event preserves its exact `event_id`, `correlation_id`, and `event_timestamp` (100% idempotent via `TransferExists`) and finishes with an automatic `POST /v1/tenants/{t}/reconcile` proof gate (`P2/P4/P5 == PASS`).
 
 ### Rollback Procedures
 1. **`recon-engine` binary regression:** `kubectl rollout undo deployment/recon-engine -n recon-prod` (safe because TigerBeetle & Postgres schemas are backward-compatible across minor releases).

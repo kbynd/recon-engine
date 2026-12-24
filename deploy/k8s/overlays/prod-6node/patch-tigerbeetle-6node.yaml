@@ -1,0 +1,49 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: tigerbeetle-pdb
+  namespace: recon-prod
+spec:
+  # 6-replica VSR cluster tolerates 2 simultaneous failures (1 planned maintenance/backup + 1 unexpected AZ/node failure).
+  minAvailable: 4
+  selector:
+    matchLabels:
+      app: tigerbeetle
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tigerbeetle
+  namespace: recon-prod
+spec:
+  replicas: 6
+  template:
+    spec:
+      initContainers:
+        - name: format-datafile
+          image: ghcr.io/tigerbeetle/tigerbeetle:0.16.78
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              ORDINAL="${POD_NAME##*-}"
+              DATAFILE="/var/lib/tigerbeetle/0_${ORDINAL}.tigerbeetle"
+              if [ ! -f "$DATAFILE" ]; then
+                echo "Formatting TigerBeetle 6-node replica ${ORDINAL} at ${DATAFILE}..."
+                /tigerbeetle format --cluster=0 --replica="${ORDINAL}" --replica-count=6 "$DATAFILE"
+              else
+                echo "Reusing existing TigerBeetle datafile at ${DATAFILE}"
+              fi
+      containers:
+        - name: tigerbeetle
+          image: ghcr.io/tigerbeetle/tigerbeetle:0.16.78
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              ORDINAL="${POD_NAME##*-}"
+              DATAFILE="/var/lib/tigerbeetle/0_${ORDINAL}.tigerbeetle"
+              exec /tigerbeetle start \
+                --addresses="tigerbeetle-0.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-1.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-2.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-3.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-4.tigerbeetle-headless.recon-prod.svc.cluster.local:3000,tigerbeetle-5.tigerbeetle-headless.recon-prod.svc.cluster.local:3000" \
+                --cache-grid=4GiB \
+                "$DATAFILE"
