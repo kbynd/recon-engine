@@ -142,12 +142,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/commands/{command}", s.handleCommand)
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/events/{command}", s.handleCommand)
 
-	// Tenant-scoped Queries, Reconciliation, Outbox + Ack, Spec
+	// Tenant-scoped Queries, Reconciliation, Outbox + Ack, Schedules, Spec
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/accounts/{account}", s.handleQueryAccount)
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/reconcile", s.handleReconcile)
+	s.mux.HandleFunc("GET /v1/tenants/{tenant}/reconcile/exceptions", s.handleListExceptions)
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/reconcile/exceptions/{id}/resolve", s.handleResolveException)
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/outbox", s.handleOutbox)
 	s.mux.HandleFunc("POST /v1/tenants/{tenant}/outbox/ack", s.handleOutboxAck)
+	s.mux.HandleFunc("GET /v1/tenants/{tenant}/schedules", s.handleListSchedules)
 	s.mux.HandleFunc("GET /v1/tenants/{tenant}/spec", s.handleSpec)
 
 	// Tenant-scoped Option B Configurator API
@@ -162,9 +164,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/events/{command}", s.withDefault(s.handleCommand))
 	s.mux.HandleFunc("GET /v1/accounts/{account}", s.withDefault(s.handleQueryAccount))
 	s.mux.HandleFunc("POST /v1/reconcile", s.withDefault(s.handleReconcile))
+	s.mux.HandleFunc("GET /v1/reconcile/exceptions", s.withDefault(s.handleListExceptions))
 	s.mux.HandleFunc("POST /v1/reconcile/exceptions/{id}/resolve", s.withDefault(s.handleResolveException))
 	s.mux.HandleFunc("GET /v1/outbox", s.withDefault(s.handleOutbox))
 	s.mux.HandleFunc("POST /v1/outbox/ack", s.withDefault(s.handleOutboxAck))
+	s.mux.HandleFunc("GET /v1/schedules", s.withDefault(s.handleListSchedules))
 	s.mux.HandleFunc("GET /v1/spec", s.withDefault(s.handleSpec))
 	s.mux.HandleFunc("GET /v1/admin/configs/active", s.withDefault(s.handleAdminActive))
 	s.mux.HandleFunc("GET /v1/admin/configs/versions", s.withDefault(s.handleAdminVersions))
@@ -448,7 +452,11 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, rt.Exec.Engine().OpenAPISpec(rt.ID))
+	ver := "3.1.0"
+	if q := r.URL.Query().Get("version"); q == "3.0" || q == "3.0.3" {
+		ver = "3.0.3"
+	}
+	writeJSON(w, http.StatusOK, rt.Exec.Engine().OpenAPISpecVersion(rt.ID, ver))
 }
 
 // handleCommand executes a tenant business command. Accepts BOTH:
@@ -618,6 +626,50 @@ func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, outcome)
+}
+
+func (s *Server) handleListExceptions(w http.ResponseWriter, r *http.Request) {
+	rt, ok := s.resolveTenant(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
+		return
+	}
+	var sessID int64
+	if raw := r.URL.Query().Get("session_id"); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			sessID = n
+		}
+	}
+	excs, err := rt.Exec.Repo().ListReconciliationExceptions(r.Context(), sessID)
+	if err != nil {
+		writeStructuredErr(w, r, http.StatusInternalServerError, "list_exceptions_error", err.Error())
+		return
+	}
+	if excs == nil {
+		excs = []corestore.ReconciliationException{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tenant_id": rt.ID, "exceptions": excs})
+}
+
+func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request) {
+	rt, ok := s.resolveTenant(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireTenantAuth(w, r, rt.ID); !ok {
+		return
+	}
+	rows, err := rt.Exec.Repo().ListScheduledActions(r.Context())
+	if err != nil {
+		writeStructuredErr(w, r, http.StatusInternalServerError, "list_schedules_error", err.Error())
+		return
+	}
+	if rows == nil {
+		rows = []corestore.ScheduledActionRow{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tenant_id": rt.ID, "schedules": rows})
 }
 
 func (s *Server) handleResolveException(w http.ResponseWriter, r *http.Request) {

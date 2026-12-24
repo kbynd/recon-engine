@@ -30,7 +30,7 @@ travel_recon/
 │   └── events.md              # Event model & correlation spec
 └── src/                       # Core Ledger Engine Go module (zero travel-specific code)
     ├── cmd/
-    │   ├── recon-ctl/         # Phase A Configurer CLI: validate, inspect, test, diff
+    │   ├── recon-ctl/         # Phase A Configurer CLI: validate, inspect, test, diff, openapi
     │   └── recon-engine/      # Core Engine server (HTTP API, /admin UI, TTL scheduler, NATS)
     ├── internal/tbserver/     # Embedded TigerBeetle process manager
     └── pkg/
@@ -76,18 +76,20 @@ travel_recon/
 # Run all Core Engine tests (pure Go, fast)
 cd src && go test -v ./...
 
-# Validate, inspect, and simulate the Travel CUE pack (Phase A Configurer CLI)
+# Validate, inspect, simulate, and export OpenAPI spec for the Travel CUE pack
 cd src && go run ./cmd/recon-ctl validate ../configs/travel
 cd src && go run ./cmd/recon-ctl test     ../configs/travel
 cd src && go run ./cmd/recon-ctl inspect  ../configs/travel
+cd src && go run ./cmd/recon-ctl openapi  --tenant=travel-in --version=3.0.3 ../configs/travel > openapi.json
 
 # Start Core Engine (multi-tenant Business Command API + /admin UI at http://127.0.0.1:8080/admin)
 cd src && go run -ldflags="-extldflags=-Wl,-ld_classic" ./cmd/recon-engine \
   --tenant=travel-in:../configs/travel --sim --listen=127.0.0.1:8080
 
-# Discover auto-generated commands & live OpenAPI 3.1 spec for a tenant
+# Discover auto-generated commands & live OpenAPI spec (3.1.0 default, or ?version=3.0 for oapi-codegen)
 curl http://127.0.0.1:8080/v1/tenants/travel-in/commands
 curl http://127.0.0.1:8080/v1/tenants/travel-in/openapi.json
+curl http://127.0.0.1:8080/v1/tenants/travel-in/openapi.json?version=3.0
 
 # Test & run the standalone Travel Domain Adapter
 cd adapters/travel && go test -v ./...

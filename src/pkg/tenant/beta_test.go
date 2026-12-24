@@ -185,6 +185,103 @@ func TestBeta_AuthTenantIsolationAuditAndOutboxAck(t *testing.T) {
 	}
 }
 
+func TestBeta_OpenAPINamedSchemasAndExceptionsSchedulesAPIs(t *testing.T) {
+	ctx := context.Background()
+	sharedSim := executor.NewSimBackend(engine.NewSimulator())
+	platform := corestore.NewMemoryPlatformStore()
+	reg := tenant.NewRegistry(
+		func(string) executor.LedgerBackend { return sharedSim },
+		func(tid string) corestore.Repository { return platform.ForTenant(tid) },
+		5*time.Second,
+	)
+	if _, err := reg.RegisterDir(ctx, "travel-in", "../../../configs/travel"); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	srv := tenant.NewServerWithOptions(reg, tenant.ServerOptions{Platform: platform})
+
+	// 1. OpenAPI 3.0.3 (for oapi-codegen) has named components.schemas + BearerAuth + int64 formats.
+	rec := doAuthReq(t, srv, "GET", "/v1/tenants/travel-in/openapi.json?version=3.0", "", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET openapi?version=3.0 failed (%d): %s", rec.Code, rec.Body.String())
+	}
+	var oapi map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &oapi); err != nil {
+		t.Fatalf("decode openapi: %v", err)
+	}
+	if oapi["openapi"] != "3.0.3" {
+		t.Fatalf("expected openapi 3.0.3, got %v", oapi["openapi"])
+	}
+	comps := oapi["components"].(map[string]any)
+	schemas := comps["schemas"].(map[string]any)
+	for _, want := range []string{"BookingPaidRequest", "AllotmentLoadedRequest", "CommandResult", "AccountViewsResult", "ErrorResponse"} {
+		if _, ok := schemas[want]; !ok {
+			t.Fatalf("expected named schema %q in components.schemas", want)
+		}
+	}
+
+	// 2. Seed allotment + create a hold -> verify GET /schedules lists the 15m auto-void TTL job.
+	rec = doAuthReq(t, srv, "POST", "/v1/tenants/travel-in/commands/AllotmentLoaded", "", map[string]any{
+		"vendor_id": "V1", "hotel_code": "H1", "room_type": "DLX", "business_date": "2026-12-01", "rooms": 10, "contract_id": "C1",
+	}, map[string]string{"X-Event-Id": "10"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("AllotmentLoaded: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doAuthReq(t, srv, "POST", "/v1/tenants/travel-in/commands/InventoryHeld", "", map[string]any{
+		"booking_ref": "BK-SCHED-1", "vendor_id": "V1", "hotel_code": "H1", "room_type": "DLX", "business_date": "2026-12-01", "room_count": 2,
+	}, map[string]string{"X-Event-Id": "11"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("InventoryHeld: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doAuthReq(t, srv, "GET", "/v1/tenants/travel-in/schedules", "", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET schedules: %d %s", rec.Code, rec.Body.String())
+	}
+	var schedResp struct {
+		Schedules []corestore.ScheduledActionRow `json:"schedules"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &schedResp)
+	if len(schedResp.Schedules) != 1 || schedResp.Schedules[0].TargetFlow != "InventoryVoided" {
+		t.Fatalf("expected 1 InventoryVoided schedule, got %+v", schedResp.Schedules)
+	}
+
+	// 3. Run P1 reconciliation with intentional drift (vendor claims 9 available, TB has 8) ->
+	//    verify GET /reconcile/exceptions surfaces the OPEN exception and resolve marks it VENDOR_ERROR.
+	rec = doAuthReq(t, srv, "POST", "/v1/tenants/travel-in/reconcile", "", map[string]any{
+		"session_ref": "EXC-TEST-1",
+		"scope":       "all",
+		"records": []any{
+			map[string]any{
+				"account":  "VendorInventory",
+				"params":   map[string]any{"vendor_id": "V1", "hotel_code": "H1", "room_type": "DLX", "business_date": "2026-12-01"},
+				"expected": map[string]any{"available": 9},
+			},
+		},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reconcile: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doAuthReq(t, srv, "GET", "/v1/tenants/travel-in/reconcile/exceptions", "", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET exceptions: %d %s", rec.Code, rec.Body.String())
+	}
+	var excResp struct {
+		Exceptions []corestore.ReconciliationException `json:"exceptions"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &excResp)
+	if len(excResp.Exceptions) != 1 || excResp.Exceptions[0].ResolutionStatus != "OPEN" {
+		t.Fatalf("expected 1 OPEN exception, got %+v", excResp.Exceptions)
+	}
+
+	rec = doAuthReq(t, srv, "POST", fmt.Sprintf("/v1/tenants/travel-in/reconcile/exceptions/%d/resolve", excResp.Exceptions[0].ID), "", map[string]any{
+		"status": "VENDOR_ERROR",
+		"notes":  "vendor feed lagged by 1 hold",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve exception: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestBeta_RestartPersistenceRestoresOnboardedTenantAndHotSwappedConfig(t *testing.T) {
 	ctx := context.Background()
 	sharedSim := executor.NewSimBackend(engine.NewSimulator())

@@ -10,6 +10,8 @@
 package main
 
 import (
+	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"sort"
@@ -38,6 +40,8 @@ func main() {
 			os.Exit(2)
 		}
 		os.Exit(cmdDiff(os.Args[2], os.Args[3]))
+	case "openapi":
+		os.Exit(cmdOpenAPI(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", cmd)
 		usage()
@@ -52,7 +56,30 @@ Commands:
   validate <dir>            Unify CUE schema, run static graph verifier, compile all CEL rules
   inspect  <dir>            Print compiled ledgers, accounts, flows, and proofs
   test     <dir>            Execute all bundled CUE scenarios + blocking proofs against TB simulator
-  diff     <old> <new>      Compare two config versions; exits 1 on BREAKING TB schema changes`)
+  diff     <old> <new>      Compare two config versions; exits 1 on BREAKING TB schema changes
+  openapi  [flags] <dir>    Emit OpenAPI 3.0.3/3.1.0 JSON for oapi-codegen / openapi-typescript SDK generation`)
+}
+
+func cmdOpenAPI(args []string) int {
+	fs := flag.NewFlagSet("openapi", flag.ContinueOnError)
+	tenantID := fs.String("tenant", "travel-in", "tenant ID for generated paths")
+	version := fs.String("version", "3.0.3", "OpenAPI version: 3.0.3 (for oapi-codegen) or 3.1.0")
+	if err := fs.Parse(args); err != nil || fs.NArg() < 1 {
+		fmt.Fprintln(os.Stderr, "usage: recon-ctl openapi [--tenant=<id>] [--version=3.0.3|3.1.0] <config-dir>")
+		return 2
+	}
+	_, eng, err := loadAndCompile(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		return 1
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(eng.OpenAPISpecVersion(*tenantID, *version)); err != nil {
+		fmt.Fprintf(os.Stderr, "encode: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func loadAndCompile(dir string) (*spec.LoadResult, *engine.Engine, error) {

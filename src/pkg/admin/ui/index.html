@@ -115,10 +115,11 @@
 
 <nav>
   <button class="active" data-tab="tables">Domain Tables</button>
-  <button data-tab="commands">Commands &amp; API</button>
+  <button data-tab="commands">Commands &amp; SDK</button>
   <button data-tab="accounts">Ledgers &amp; Accounts</button>
   <button data-tab="flows">Flows &amp; Rules</button>
-  <button data-tab="proofs">Proofs &amp; Recon</button>
+  <button data-tab="proofs">Proofs &amp; Exceptions</button>
+  <button data-tab="ops">API Keys &amp; Audit</button>
   <button data-tab="editor">CUE Editor &amp; Simulator</button>
   <button data-tab="versions">Versions &amp; Tenants</button>
 </nav>
@@ -148,6 +149,17 @@
       <textarea id="cmd-payload" class="cmd-body" spellcheck="false"></textarea>
       <pre id="cmd-schema" class="out" style="display:none;"></pre>
       <pre id="cmd-response" class="out" style="display:none;"></pre>
+    </div>
+    <div class="card">
+      <h2>
+        <span>Generate Typed Client SDKs (Standard OpenAPI)</span>
+        <span>
+          <a id="sdk-openapi-30" class="btn" href="#" target="_blank">OpenAPI 3.0.3 JSON</a>
+          <a id="sdk-openapi-31" class="btn" href="#" target="_blank">OpenAPI 3.1.0 JSON</a>
+        </span>
+      </h2>
+      <div class="muted" style="margin-bottom:8px;">Use standard ecosystem generators directly against this tenant's live OpenAPI spec (includes named <code>components.schemas</code>, <code>int64</code> money types, <code>enum</code>/<code>tables</code> literals, and <code>BearerAuth</code>):</div>
+      <pre id="sdk-snippets" class="out" style="margin-top:0;"></pre>
     </div>
     <div class="card">
       <h2>All Tenant Business Commands</h2>
@@ -203,7 +215,7 @@
     <div id="flows-container" class="grid grid-2"></div>
   </section>
 
-  <!-- 5. PROOFS & RECON -->
+  <!-- 5. PROOFS, RECON & T7 EXCEPTIONS -->
   <section id="tab-proofs" class="tab">
     <div class="card">
       <h2>
@@ -211,7 +223,95 @@
         <button class="btn primary" onclick="runLiveRecon()">Run Live Reconciliation Session</button>
       </h2>
       <div id="proofs-container"></div>
+      <h3>Optional P1 External Records JSON (leave empty for proofs-only session)</h3>
+      <textarea id="recon-records" class="cmd-body" style="min-height:80px;" placeholder='[{"account":"VendorInventory","params":{"vendor_id":"V1","hotel_code":"H1","room_type":"DLX","business_date":"2026-12-01"},"expected":{"available":10}}]'></textarea>
       <pre id="recon-output" class="out" style="display:none;"></pre>
+    </div>
+    <div class="card">
+      <h2>
+        <span>Reconciliation Exceptions Workbench (T7 Resolution)</span>
+        <button class="btn" onclick="refreshExceptions()">Refresh Exceptions</button>
+      </h2>
+      <div style="overflow-x:auto;">
+        <table id="exceptions-table">
+          <thead>
+            <tr><th>ID</th><th>Session</th><th>Account &amp; Key</th><th>Expected</th><th>Actual</th><th>Deltas</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="resolve-drawer" style="display:none;margin-top:14px;padding:14px;border:1px solid var(--accent);border-radius:8px;background:var(--panel-2);">
+        <h3 style="margin-top:0;">Resolve Exception #<span id="res-exc-id"></span></h3>
+        <div class="toolbar">
+          <select id="res-status" onchange="toggleResolveEventBox()">
+            <option value="VENDOR_ERROR">VENDOR_ERROR (vendor report wrong)</option>
+            <option value="WRITTEN_OFF">WRITTEN_OFF (immaterial write-off)</option>
+            <option value="CORRECTED">CORRECTED (emit forward T7 correcting event)</option>
+          </select>
+          <input id="res-notes" placeholder="Resolution notes (audit trail)" style="flex:1;min-width:220px;" />
+          <button class="btn primary" onclick="submitResolveException()">Submit Resolution</button>
+          <button class="btn" onclick="document.getElementById('resolve-drawer').style.display='none'">Cancel</button>
+        </div>
+        <div id="res-corr-wrap" style="display:none;">
+          <div class="muted" style="margin-bottom:6px;">Forward Correcting Event Envelope (Invariant I6 — additive forward command):</div>
+          <textarea id="res-corr-event" class="cmd-body" style="min-height:130px;" spellcheck="false"></textarea>
+        </div>
+        <pre id="res-output" class="out" style="display:none;"></pre>
+      </div>
+    </div>
+    <div class="card">
+      <h2>
+        <span>Durable Scheduled TTL Actions (Invariant I5)</span>
+        <button class="btn" onclick="refreshSchedules()">Refresh Schedules</button>
+      </h2>
+      <div style="overflow-x:auto;">
+        <table id="schedules-table">
+          <thead>
+            <tr><th>ID</th><th>Source Event</th><th>Target Flow</th><th>Fire At</th><th>Status</th><th>Reason</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. API KEYS & ADMIN AUDIT LOG -->
+  <section id="tab-ops" class="tab">
+    <div class="card">
+      <h2>
+        <span>Per-Tenant Scoped API Keys</span>
+        <button class="btn" onclick="refreshAPIKeys()">Refresh Keys</button>
+      </h2>
+      <div class="toolbar">
+        <input id="new-key-label" placeholder="Key label (e.g. staging-booking-svc)" style="width:280px;" />
+        <button class="btn primary" onclick="issueTenantKey()">Issue New Scoped Key</button>
+      </div>
+      <div id="issued-key-banner" style="display:none;padding:12px;border:1px solid var(--green);border-radius:8px;background:rgba(45,212,191,.08);margin-bottom:12px;">
+        <div style="color:var(--green);font-weight:600;margin-bottom:4px;">One-Time API Key Created (copy now — only SHA-256 hash is stored):</div>
+        <code id="issued-key-value" class="mono" style="font-size:14px;user-select:all;"></code>
+      </div>
+      <div style="overflow-x:auto;">
+        <table id="keys-table">
+          <thead>
+            <tr><th>ID</th><th>Prefix</th><th>Label</th><th>Created</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>
+        <span>Immutable Admin Audit Trail</span>
+        <button class="btn" onclick="refreshAudit()">Refresh Audit Log</button>
+      </h2>
+      <div style="overflow-x:auto;">
+        <table id="audit-table">
+          <thead>
+            <tr><th>ID</th><th>Time</th><th>Actor</th><th>Tenant</th><th>Action</th><th>Target</th><th>Details</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -345,8 +445,37 @@ async function loadTenantData() {
   renderLedgersAndAccounts(sp);
   renderFlows(sp);
   renderProofs(sp);
+  renderSDKSnippets();
   await loadCommands();
   await refreshVersions();
+  await refreshExceptions();
+  await refreshSchedules();
+  await refreshAPIKeys();
+  await refreshAudit();
+}
+
+function renderSDKSnippets() {
+  const origin = window.location.origin;
+  const tid = currentTenant || 'travel-in';
+  const url30 = `${origin}/v1/tenants/${encodeURIComponent(tid)}/openapi.json?version=3.0`;
+  const url31 = `${origin}/v1/tenants/${encodeURIComponent(tid)}/openapi.json`;
+  const l30 = document.getElementById('sdk-openapi-30');
+  const l31 = document.getElementById('sdk-openapi-31');
+  if (l30) l30.href = url30;
+  if (l31) l31.href = url31;
+  const el = document.getElementById('sdk-snippets');
+  if (!el) return;
+  el.textContent =
+`# Go typed client (via oapi-codegen v2):
+curl -sf -H "Authorization: Bearer $API_KEY" "${url30}" > openapi.json
+go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest \\
+  -generate types,client -package ledgersdk openapi.json > ledgersdk/client.gen.go
+
+# TypeScript typed client (via openapi-typescript + openapi-fetch):
+npx openapi-typescript "${url31}" -o src/ledger.d.ts
+
+# Or offline directly from CUE via recon-ctl:
+recon-ctl openapi --tenant=${tid} --version=3.0.3 ./configs/travel > openapi.json`;
 }
 
 async function loadCommands() {
@@ -558,10 +687,193 @@ function renderProofs(sp) {
 
 async function runLiveRecon() {
   const ref = 'UI-RECON-' + Date.now();
-  const res = await api('POST', tPrefix() + '/reconcile', { session_ref: ref, scope: 'all', triggered_by: 'admin-ui' });
+  const body = { session_ref: ref, scope: 'all', triggered_by: 'admin-ui' };
+  const rawRec = (document.getElementById('recon-records')?.value || '').trim();
+  if (rawRec) {
+    try { body.records = JSON.parse(rawRec); }
+    catch (e) {
+      const out = document.getElementById('recon-output');
+      out.style.display = 'block';
+      out.textContent = 'Invalid P1 records JSON: ' + e.message;
+      return;
+    }
+  }
+  const res = await api('POST', tPrefix() + '/reconcile', body);
   const out = document.getElementById('recon-output');
   out.style.display = 'block';
   out.textContent = JSON.stringify(res.data, null, 2);
+  await refreshExceptions();
+}
+
+let exceptionsCache = [];
+
+async function refreshExceptions() {
+  const res = await api('GET', tPrefix() + '/reconcile/exceptions');
+  if (!res.ok) return;
+  exceptionsCache = res.data.exceptions || [];
+  const tbody = document.querySelector('#exceptions-table tbody');
+  if (!exceptionsCache.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="muted">No reconciliation exceptions recorded for this tenant.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = exceptionsCache.map(ex => {
+    const cls = ex.resolution_status === 'OPEN' ? 'err' : 'ok';
+    const btn = ex.resolution_status === 'OPEN'
+      ? `<button class="btn primary" onclick="openResolveDrawer(${ex.id})">Resolve</button>`
+      : `<span class="muted">${esc(ex.resolution_notes || 'resolved')}</span>`;
+    return `<tr>
+      <td class="mono">${ex.id}</td>
+      <td class="mono">${ex.session_id}</td>
+      <td class="mono"><strong>${esc(ex.account_name)}</strong><div class="muted">${esc((ex.key_parts || []).join(' / '))}</div></td>
+      <td class="mono">${esc(JSON.stringify(ex.expected_values || {}))}</td>
+      <td class="mono">${esc(JSON.stringify(ex.actual_values || {}))}</td>
+      <td class="mono" style="color:var(--amber)">${esc(JSON.stringify(ex.deltas || {}))}</td>
+      <td><span class="pill ${cls}">${esc(ex.resolution_status)}</span></td>
+      <td>${btn}</td>
+    </tr>`;
+  }).join('');
+}
+
+function openResolveDrawer(id) {
+  const ex = exceptionsCache.find(e => e.id === id);
+  document.getElementById('res-exc-id').textContent = id;
+  document.getElementById('res-notes').value = '';
+  document.getElementById('res-output').style.display = 'none';
+  const sampleEvent = {
+    event_id: Date.now(),
+    flow: 'InventoryCorrection',
+    payload: {
+      correction_type: 'over_counted_bookings',
+      vendor_id: (ex?.key_parts || [])[2] || 'V1',
+      business_date: (ex?.key_parts || [])[3] || '2026-12-01',
+      hotel_code: (ex?.key_parts || [])[4] || 'H1',
+      room_type: (ex?.key_parts || [])[5] || 'DLX',
+      delta: 1,
+      session_id: ex?.session_id || 1
+    }
+  };
+  document.getElementById('res-corr-event').value = JSON.stringify(sampleEvent, null, 2);
+  document.getElementById('resolve-drawer').style.display = 'block';
+  toggleResolveEventBox();
+}
+
+function toggleResolveEventBox() {
+  const st = document.getElementById('res-status').value;
+  document.getElementById('res-corr-wrap').style.display = st === 'CORRECTED' ? 'block' : 'none';
+}
+
+async function submitResolveException() {
+  const id = document.getElementById('res-exc-id').textContent;
+  const status = document.getElementById('res-status').value;
+  const notes = document.getElementById('res-notes').value;
+  const out = document.getElementById('res-output');
+  out.style.display = 'block';
+  const body = { status, notes };
+  if (status === 'CORRECTED') {
+    try { body.correction_event = JSON.parse(document.getElementById('res-corr-event').value); }
+    catch (e) { out.textContent = 'Invalid correcting event JSON: ' + e.message; return; }
+  }
+  const res = await api('POST', `${tPrefix()}/reconcile/exceptions/${id}/resolve`, body);
+  out.textContent = `HTTP ${res.status}\n` + JSON.stringify(res.data, null, 2);
+  if (res.ok) {
+    await refreshExceptions();
+    await refreshAudit();
+  }
+}
+
+async function refreshSchedules() {
+  const res = await api('GET', tPrefix() + '/schedules');
+  if (!res.ok) return;
+  const rows = res.data.schedules || [];
+  const tbody = document.querySelector('#schedules-table tbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="muted">No scheduled TTL actions recorded for this tenant.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.slice(-50).reverse().map(r => {
+    const cls = r.status === 'PENDING' ? 'warn' : (r.status === 'FIRED' || r.status === 'CANCELLED' ? 'ok' : 'err');
+    return `<tr>
+      <td class="mono">${r.id}</td>
+      <td class="mono">${r.source_event_id}</td>
+      <td class="mono"><strong>${esc(r.target_flow)}</strong></td>
+      <td class="mono muted">${esc(r.fire_at || '')}</td>
+      <td><span class="pill ${cls}">${esc(r.status)}</span></td>
+      <td class="muted">${esc(r.failure_reason || '')}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function refreshAPIKeys() {
+  if (!multiTenant || !currentTenant) return;
+  const res = await api('GET', `/v1/admin/tenants/${encodeURIComponent(currentTenant)}/keys`);
+  const tbody = document.querySelector('#keys-table tbody');
+  if (!res.ok) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(res.data.error || 'Admin token required to view keys')}</td></tr>`;
+    return;
+  }
+  const keys = res.data.keys || [];
+  if (!keys.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="muted">No API keys issued for this tenant yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = keys.map(k => {
+    const revoked = !!k.revoked_at;
+    return `<tr>
+      <td class="mono">${k.id}</td>
+      <td class="mono"><strong>${esc(k.key_prefix)}…</strong></td>
+      <td>${esc(k.label || '')}</td>
+      <td class="mono muted">${esc(k.created_at || '')}</td>
+      <td><span class="pill ${revoked ? 'err' : 'ok'}">${revoked ? 'REVOKED' : 'ACTIVE'}</span></td>
+      <td>${revoked ? '<span class="muted">—</span>' : `<button class="btn" style="color:var(--red)" onclick="revokeTenantKey(${k.id})">Revoke</button>`}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function issueTenantKey() {
+  if (!currentTenant) return;
+  const label = document.getElementById('new-key-label').value.trim() || 'admin-ui-key';
+  const res = await api('POST', `/v1/admin/tenants/${encodeURIComponent(currentTenant)}/keys`, { label });
+  if (!res.ok) {
+    alert('Failed to issue key: ' + (res.data.error || res.status));
+    return;
+  }
+  document.getElementById('issued-key-value').textContent = res.data.api_key;
+  document.getElementById('issued-key-banner').style.display = 'block';
+  document.getElementById('new-key-label').value = '';
+  await refreshAPIKeys();
+  await refreshAudit();
+}
+
+async function revokeTenantKey(id) {
+  if (!confirm(`Revoke API key #${id} immediately?`)) return;
+  const res = await api('DELETE', `/v1/admin/tenants/${encodeURIComponent(currentTenant)}/keys/${id}`);
+  if (res.ok) {
+    await refreshAPIKeys();
+    await refreshAudit();
+  }
+}
+
+async function refreshAudit() {
+  const res = await api('GET', '/v1/admin/audit?limit=100');
+  const tbody = document.querySelector('#audit-table tbody');
+  if (!res.ok) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted">${esc(res.data.error || 'Admin token required to view audit log')}</td></tr>`;
+    return;
+  }
+  const rows = res.data.entries || [];
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="7" class="muted">No audit events recorded yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(a => `<tr>
+    <td class="mono">${a.id}</td>
+    <td class="mono muted">${esc(a.created_at || '')}</td>
+    <td class="mono">${esc(a.actor)}</td>
+    <td class="mono">${esc(a.tenant_id || '—')}</td>
+    <td><span class="pill accent">${esc(a.action)}</span></td>
+    <td class="mono">${esc(a.target || '')}</td>
+    <td class="mono muted">${esc(JSON.stringify(a.details || {}))}</td>
+  </tr>`).join('');
 }
 
 async function validateEditor() {
