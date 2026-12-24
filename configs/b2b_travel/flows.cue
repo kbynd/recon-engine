@@ -378,14 +378,17 @@ flows: {
 			supplier_currency:   { type: "string", required: false, enum: ["INR", "USD", "EUR", "GBP"] }
 			payment_mode:        { type: "string", required: true, enum: ["wallet", "card"] }
 			correlated_event_id: { type: "uint",   required: true, min: 1 }
-			gross_refunded:      { type: "uint",   required: true, min: 1 }
-			supplier_refund:     { type: "uint",   required: true, min: 1 }
-			supplier_refund_sell: { type: "uint",  required: false }
-			commission_reversal: { type: "uint",   required: true }
-			markup_reversal:     { type: "uint",   required: true }
-			tax_reversal:        { type: "uint",   required: true }
-			booking_date:        { type: "date",   required: false }
-			tax_rate_bps:        { type: "uint",   required: false }
+			gross_refunded:           { type: "uint",   required: true, min: 1 }
+			supplier_refund:          { type: "uint",   required: true, min: 1 }
+			supplier_refund_sell:     { type: "uint",   required: false }
+			commission_reversal:      { type: "uint",   required: true }
+			markup_reversal:          { type: "uint",   required: true }
+			tax_reversal:             { type: "uint",   required: true }
+			post_supplier_settlement: { type: "bool",   required: false }
+			post_fx_settlement:       { type: "bool",   required: false }
+			post_commission_payout:   { type: "bool",   required: false }
+			booking_date:             { type: "date",   required: false }
+			tax_rate_bps:             { type: "uint",   required: false }
 		}
 		bindings: [
 			{ name: "sell_currency",        expr: "lookup('markets', legal_market, 'currency')" },
@@ -420,32 +423,80 @@ flows: {
 			{
 				leg:    "cancel_supplier_same_fx"
 				code:   51
-				when:   "!is_cross_fx"
+				when:   "!is_cross_fx && !post_supplier_settlement"
 				debit:  "SupplierPayable"
+				credit: "PaymentGatewayMirror"
+				amount: "supplier_refund"
+			},
+			{
+				leg:    "cancel_supplier_same_fx_clawback"
+				code:   59
+				when:   "!is_cross_fx && post_supplier_settlement"
+				debit:  "SupplierReceivable"
 				credit: "PaymentGatewayMirror"
 				amount: "supplier_refund"
 			},
 			{
 				leg:    "cancel_fx_buy_reverse"
 				code:   52
-				when:   "is_cross_fx"
+				when:   "is_cross_fx && !post_supplier_settlement && !post_fx_settlement"
 				debit:  "SupplierPayable"
+				credit: "FXTransitBuy"
+				amount: "supplier_refund"
+			},
+			{
+				leg:    "cancel_fx_buy_clawback"
+				code:   62
+				when:   "is_cross_fx && post_supplier_settlement && !post_fx_settlement"
+				debit:  "SupplierReceivable"
 				credit: "FXTransitBuy"
 				amount: "supplier_refund"
 			},
 			{
 				leg:    "cancel_fx_sell_reverse"
 				code:   53
-				when:   "is_cross_fx"
+				when:   "is_cross_fx && !post_fx_settlement"
 				debit:  "FXTransitSell"
+				credit: "PaymentGatewayMirror"
+				amount: "supplier_refund_sell"
+			},
+			{
+				leg:    "cancel_fx_post_settle_buy"
+				code:   63
+				when:   "is_cross_fx && !post_supplier_settlement && post_fx_settlement"
+				debit:  "SupplierPayable"
+				credit: "FXRefundTransitBuy"
+				amount: "supplier_refund"
+			},
+			{
+				leg:    "cancel_fx_post_settle_clawback"
+				code:   64
+				when:   "is_cross_fx && post_supplier_settlement && post_fx_settlement"
+				debit:  "SupplierReceivable"
+				credit: "FXRefundTransitBuy"
+				amount: "supplier_refund"
+			},
+			{
+				leg:    "cancel_fx_post_settle_sell"
+				code:   65
+				when:   "is_cross_fx && post_fx_settlement"
+				debit:  "FXRefundTransitSell"
 				credit: "PaymentGatewayMirror"
 				amount: "supplier_refund_sell"
 			},
 			{
 				leg:    "cancel_commission"
 				code:   54
-				when:   "commission_reversal > 0"
+				when:   "commission_reversal > 0 && !post_commission_payout"
 				debit:  "AgentCommissionPayable"
+				credit: "PaymentGatewayMirror"
+				amount: "commission_reversal"
+			},
+			{
+				leg:    "cancel_commission_clawback"
+				code:   66
+				when:   "commission_reversal > 0 && post_commission_payout"
+				debit:  "AgentCommissionClawback"
 				credit: "PaymentGatewayMirror"
 				amount: "commission_reversal"
 			},
@@ -503,6 +554,50 @@ flows: {
 				code:   60
 				debit:  "AgentCommissionPayable"
 				credit: "AgentBankMirror"
+				amount: "amount"
+			},
+		]
+	}
+
+	// A4 — Offset an outstanding AgentCommissionClawback against newly earned AgentCommissionPayable
+	AgentCommissionClawbackOffset: {
+		opcode:      51
+		description: "Nets an outstanding AgentCommissionClawback debit note against AgentCommissionPayable"
+		fields: {
+			agent_id:     { type: "string", required: true }
+			legal_market: { type: "string", required: true, in_table: "markets" }
+			amount:       { type: "uint",   required: true, min: 1 }
+		}
+		bindings: [
+			{ name: "sell_currency", expr: "lookup('markets', legal_market, 'currency')" },
+		]
+		transfers: [
+			{
+				leg:    "agent_comm_clawback_offset"
+				code:   61
+				debit:  "AgentCommissionPayable"
+				credit: "AgentCommissionClawback"
+				amount: "amount"
+			},
+		]
+	}
+
+	// T10-O — Offset an outstanding SupplierReceivable clawback against future SupplierPayable
+	SupplierClawbackOffset: {
+		opcode:      61
+		description: "Nets an outstanding SupplierReceivable debit note against SupplierPayable before wire settlement"
+		fields: {
+			supplier_id:       { type: "string", required: true }
+			booking_date:      { type: "date",   required: true }
+			supplier_currency: { type: "string", required: true, enum: ["INR", "USD", "EUR", "GBP"] }
+			amount:            { type: "uint",   required: true, min: 1 }
+		}
+		transfers: [
+			{
+				leg:    "supplier_clawback_offset"
+				code:   72
+				debit:  "SupplierPayable"
+				credit: "SupplierReceivable"
 				amount: "amount"
 			},
 		]

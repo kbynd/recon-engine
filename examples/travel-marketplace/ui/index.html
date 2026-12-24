@@ -698,7 +698,7 @@ function renderAgents() {
     <tr>
       <td><b>${esc(a.name)}</b><div class="muted" style="font-size:11px">${esc(a.legal_market)} • ${esc(a.default_pay_mode)} • ${(a.commission_bps/100).toFixed(0)}% comm</div></td>
       <td class="num">${fmtMoney(a.wallet_available, a.currency)}</td>
-      <td class="num">${fmtMoney(a.commission_payable, a.currency)}</td>
+      <td class="num">${fmtMoney(a.commission_payable, a.currency)}${a.commission_clawback > 0 ? `<div class="pill warn" style="margin-top:3px">Clawback: ${fmtMoney(a.commission_clawback, a.currency)}</div>` : ''}</td>
       <td class="num">${a.rooms_confirmed} / ${a.rooms_held}h</td>
       <td>
         <button class="sm ok" onclick="fundAgent('${esc(a.id)}','${esc(a.currency)}')">+ Fund</button>
@@ -727,7 +727,7 @@ function renderSuppliers() {
       <td class="num">${s.total_available}</td>
       <td class="num">${s.total_on_hold}</td>
       <td class="num">${s.total_confirmed}</td>
-      <td class="num"><b>${fmtMoney(s.payable_net, s.currency)}</b></td>
+      <td class="num"><b>${fmtMoney(s.payable_net, s.currency)}</b>${s.clawback_owed > 0 ? `<div class="pill warn" style="margin-top:3px">Clawback: ${fmtMoney(s.clawback_owed, s.currency)}</div>` : ''}</td>
       <td class="num">${fmtMoney(s.bank_wired, s.currency)}</td>
       <td><button class="sm primary" ${s.payable_net <= 0 ? 'disabled' : ''} onclick="settleSupplier('${esc(s.id)}')">Settle Wire (I7)</button></td>
     </tr>`).join('');
@@ -738,8 +738,8 @@ function renderFX() {
   document.getElementById('fx-tbody').innerHTML = rows.length ? rows.map(f => `
     <tr>
       <td class="mono"><b>${esc(f.sell_currency)} → ${esc(f.supplier_currency)}</b></td>
-      <td class="num">${fmtMoney(f.transit_sell, f.sell_currency)}</td>
-      <td class="num">${fmtMoney(f.transit_buy, f.supplier_currency)}</td>
+      <td class="num">${fmtMoney(f.transit_sell, f.sell_currency)}${f.refund_sell > 0 ? `<div class="pill warn" style="margin-top:3px">Refund: ${fmtMoney(f.refund_sell, f.sell_currency)}</div>` : ''}</td>
+      <td class="num">${fmtMoney(f.transit_buy, f.supplier_currency)}${f.refund_buy > 0 ? `<div class="pill warn" style="margin-top:3px">Refund: ${fmtMoney(f.refund_buy, f.supplier_currency)}</div>` : ''}</td>
       <td class="num" style="color:var(--ok)">${fmtMoney(f.realized_gain, f.sell_currency)}</td>
       <td><button class="sm primary" ${f.transit_sell <= 0 ? 'disabled' : ''} onclick="settleFX('${esc(f.sell_currency)}','${esc(f.supplier_currency)}')">Settle FX</button></td>
     </tr>`).join('') : `<tr><td colspan="5" class="muted">No cross-currency FX bookings yet. Book a foreign supplier to trigger the 5-leg FX chain!</td></tr>`;

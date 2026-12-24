@@ -520,27 +520,72 @@ func (m *Marketplace) CancelBooking(ctx context.Context, bookingRef string) (*Bo
 	if cp.Status != "CONFIRMED" {
 		return nil, fmt.Errorf("booking %s is %s (only CONFIRMED bookings can be cancelled)", bookingRef, cp.Status)
 	}
+
+	// Inspect live TigerBeetle balances to determine whether supplier, FX, or
+	// agent commission were already settled/paid out, and route to clawback /
+	// FX refund transit accounts automatically without violating TB guards.
+	postSupplierSettle := false
+	if av, err := m.engine.QueryAccount(ctx, "SupplierPayable", map[string]string{
+		"supplier_id":       cp.SupplierID,
+		"booking_date":      cp.BookingDate,
+		"supplier_currency": cp.SupplierCurrency,
+	}); err == nil && av.Views["net_balance"] < cp.SupplierCost {
+		postSupplierSettle = true
+	}
+
+	postCommPayout := false
+	if cp.AgentCommission > 0 {
+		if av, err := m.engine.QueryAccount(ctx, "AgentCommissionPayable", map[string]string{
+			"agent_id":      cp.AgentID,
+			"legal_market":  cp.LegalMarket,
+			"sell_currency": cp.SellCurrency,
+		}); err == nil && av.Views["payable"] < cp.AgentCommission {
+			postCommPayout = true
+		}
+	}
+
+	postFXSettle := false
+	if cp.IsCrossFX {
+		sellAV, err1 := m.engine.QueryAccount(ctx, "FXTransitSell", map[string]string{
+			"sell_currency":     cp.SellCurrency,
+			"supplier_currency": cp.SupplierCurrency,
+			"booking_date":      cp.BookingDate,
+		})
+		buyAV, err2 := m.engine.QueryAccount(ctx, "FXTransitBuy", map[string]string{
+			"supplier_currency": cp.SupplierCurrency,
+			"sell_currency":     cp.SellCurrency,
+			"booking_date":      cp.BookingDate,
+		})
+		if (err1 == nil && sellAV.Views["net_balance"] < cp.SupplierCostSell) ||
+			(err2 == nil && buyAV.Views["net_exposure"] < cp.SupplierCost) {
+			postFXSettle = true
+		}
+	}
+
 	cancelID := m.nextEventID()
 	if _, err := m.engine.ExecuteCommand(ctx, "BookingCancelled", cancelID, cp.HoldEventID, map[string]any{
-		"booking_ref":          cp.BookingRef,
-		"agent_id":             cp.AgentID,
-		"supplier_id":          cp.SupplierID,
-		"hotel_code":           cp.HotelCode,
-		"room_type":            cp.RoomType,
-		"business_date":        cp.BusinessDate,
-		"rooms":                cp.Rooms,
-		"legal_market":         cp.LegalMarket,
-		"supplier_currency":    cp.SupplierCurrency,
-		"payment_mode":         cp.PaymentMode,
-		"correlated_event_id":  cp.HoldEventID,
-		"gross_refunded":       cp.GrossCharged,
-		"supplier_refund":      cp.SupplierCost,
-		"supplier_refund_sell": cp.SupplierCostSell,
-		"commission_reversal":  cp.AgentCommission,
-		"markup_reversal":      cp.PlatformMarkup,
-		"tax_reversal":         cp.TaxAmount,
-		"booking_date":         cp.BookingDate,
-		"tax_rate_bps":         cp.TaxRateBps,
+		"booking_ref":              cp.BookingRef,
+		"agent_id":                 cp.AgentID,
+		"supplier_id":              cp.SupplierID,
+		"hotel_code":               cp.HotelCode,
+		"room_type":                cp.RoomType,
+		"business_date":            cp.BusinessDate,
+		"rooms":                    cp.Rooms,
+		"legal_market":             cp.LegalMarket,
+		"supplier_currency":        cp.SupplierCurrency,
+		"payment_mode":             cp.PaymentMode,
+		"correlated_event_id":      cp.HoldEventID,
+		"gross_refunded":           cp.GrossCharged,
+		"supplier_refund":          cp.SupplierCost,
+		"supplier_refund_sell":     cp.SupplierCostSell,
+		"commission_reversal":      cp.AgentCommission,
+		"markup_reversal":          cp.PlatformMarkup,
+		"tax_reversal":             cp.TaxAmount,
+		"post_supplier_settlement": postSupplierSettle,
+		"post_fx_settlement":       postFXSettle,
+		"post_commission_payout":   postCommPayout,
+		"booking_date":             cp.BookingDate,
+		"tax_rate_bps":             cp.TaxRateBps,
 	}); err != nil {
 		m.addActivity("rejected", cp.AgentName, "Cancel Rejected (TB)", fmt.Sprintf("%s: %s", cp.BookingRef, err.Error()), cancelID)
 		return nil, err
@@ -553,7 +598,21 @@ func (m *Marketplace) CancelBooking(ctx context.Context, bookingRef string) (*Bo
 	b.UpdatedAt = time.Now().UTC()
 	out := *b
 	m.mu.Unlock()
-	m.addActivity("ok", out.AgentName, "Cancelled & Refunded", fmt.Sprintf("%s returned %d× %s/%s & refunded %s", out.BookingRef, out.Rooms, out.HotelCode, out.RoomType, out.PaymentMode), cancelID)
+	var notes []string
+	if postSupplierSettle {
+		notes = append(notes, "SupplierReceivable clawback")
+	}
+	if postCommPayout {
+		notes = append(notes, "AgentCommissionClawback")
+	}
+	if postFXSettle {
+		notes = append(notes, "FXRefundTransit")
+	}
+	extra := ""
+	if len(notes) > 0 {
+		extra = " [" + strings.Join(notes, ", ") + "]"
+	}
+	m.addActivity("ok", out.AgentName, "Cancelled & Refunded", fmt.Sprintf("%s returned %d× %s/%s & refunded %s%s", out.BookingRef, out.Rooms, out.HotelCode, out.RoomType, out.PaymentMode, extra), cancelID)
 	return &out, nil
 }
 
@@ -955,6 +1014,7 @@ type SupplierLedgerState struct {
 	PayableNet     int64 `json:"payable_net"`
 	PayableAccrued int64 `json:"payable_accrued"`
 	PayableSettled int64 `json:"payable_settled"`
+	ClawbackOwed   int64 `json:"clawback_owed"`
 	BankWired      int64 `json:"bank_wired"`
 	TotalAllotted  int64 `json:"total_allotted"`
 	TotalAvailable int64 `json:"total_available"`
@@ -964,14 +1024,15 @@ type SupplierLedgerState struct {
 
 type AgentLedgerState struct {
 	Agent
-	WalletAvailable   int64 `json:"wallet_available"`
-	WalletFunded      int64 `json:"wallet_funded"`
-	WalletSpent       int64 `json:"wallet_spent"`
-	CommissionPayable int64 `json:"commission_payable"`
-	CommissionEarned  int64 `json:"commission_earned"`
-	CommissionPaid    int64 `json:"commission_paid"`
-	RoomsConfirmed    int64 `json:"rooms_confirmed"`
-	RoomsHeld         int64 `json:"rooms_held"`
+	WalletAvailable    int64 `json:"wallet_available"`
+	WalletFunded       int64 `json:"wallet_funded"`
+	WalletSpent        int64 `json:"wallet_spent"`
+	CommissionPayable  int64 `json:"commission_payable"`
+	CommissionEarned   int64 `json:"commission_earned"`
+	CommissionPaid     int64 `json:"commission_paid"`
+	CommissionClawback int64 `json:"commission_clawback"`
+	RoomsConfirmed     int64 `json:"rooms_confirmed"`
+	RoomsHeld          int64 `json:"rooms_held"`
 }
 
 type MatrixCell struct {
@@ -987,6 +1048,8 @@ type FXPairState struct {
 	SupplierCurrency string `json:"supplier_currency"`
 	TransitSell      int64  `json:"transit_sell"`
 	TransitBuy       int64  `json:"transit_buy"`
+	RefundSell       int64  `json:"refund_sell"`
+	RefundBuy        int64  `json:"refund_buy"`
 	RealizedGain     int64  `json:"realized_gain"`
 }
 
@@ -1062,7 +1125,6 @@ func (m *Marketplace) Snapshot(ctx context.Context) (*MarketplaceState, error) {
 				mu.Lock()
 				slots[idx].Available = av.Views["available"]
 				slots[idx].OnHold = av.Views["on_hold"]
-				slots[idx].Confirmed = av.Views["confirmed"]
 				mu.Unlock()
 			}
 		})
@@ -1089,8 +1151,9 @@ func (m *Marketplace) Snapshot(ctx context.Context) (*MarketplaceState, error) {
 	}
 	for _, a := range m.agents {
 		ag := a
-		for _, sl := range slots {
-			slot := sl
+		for i := range slots {
+			slotIdx := i
+			slot := slots[slotIdx]
 			run(func() {
 				av, err := m.engine.QueryAccount(ctx, "AgentSupplierBookings", map[string]string{
 					"agent_id": ag.ID, "supplier_id": slot.SupplierID,
@@ -1099,9 +1162,12 @@ func (m *Marketplace) Snapshot(ctx context.Context) (*MarketplaceState, error) {
 				if err == nil {
 					mu.Lock()
 					cell := matrixMap[cellKey{ag.ID, slot.SupplierID}]
-					cell.ConfirmedRooms += av.Views["confirmed_rooms"]
+					conf := av.Views["confirmed_rooms"]
+					cell.ConfirmedRooms += conf
 					cell.HeldRooms += av.Views["held_rooms"]
 					cell.CancelledRooms += av.Views["cancelled_rooms"]
+					// Net active confirmed rooms for this slot across all agents (excludes cancelled rooms).
+					slots[slotIdx].Confirmed += conf
 					mu.Unlock()
 				}
 			})
@@ -1136,6 +1202,16 @@ func (m *Marketplace) Snapshot(ctx context.Context) (*MarketplaceState, error) {
 				mu.Unlock()
 			}
 		})
+		run(func() {
+			av, err := m.engine.QueryAccount(ctx, "SupplierReceivable", map[string]string{
+				"supplier_id": sup.ID, "supplier_currency": sup.Currency,
+			})
+			if err == nil {
+				mu.Lock()
+				supStates[idx].ClawbackOwed = av.Views["owed_by_supplier"]
+				mu.Unlock()
+			}
+		})
 	}
 
 	// 4. Query Agent financial accounts.
@@ -1165,6 +1241,16 @@ func (m *Marketplace) Snapshot(ctx context.Context) (*MarketplaceState, error) {
 				agentStates[idx].CommissionPayable = av.Views["payable"]
 				agentStates[idx].CommissionEarned = av.Views["total_earned"]
 				agentStates[idx].CommissionPaid = av.Views["total_paid"]
+				mu.Unlock()
+			}
+		})
+		run(func() {
+			av, err := m.engine.QueryAccount(ctx, "AgentCommissionClawback", map[string]string{
+				"agent_id": ag.ID, "legal_market": ag.LegalMarket, "sell_currency": ag.Currency,
+			})
+			if err == nil {
+				mu.Lock()
+				agentStates[idx].CommissionClawback = av.Views["owed_by_agent"]
 				mu.Unlock()
 			}
 		})
@@ -1250,6 +1336,24 @@ func (m *Marketplace) Snapshot(ctx context.Context) (*MarketplaceState, error) {
 				mu.Unlock()
 			}
 		})
+		run(func() {
+			if av, err := m.engine.QueryAccount(ctx, "FXRefundTransitSell", map[string]string{
+				"sell_currency": sc, "supplier_currency": vc, "booking_date": m.bookingDate,
+			}); err == nil {
+				mu.Lock()
+				fxPairs[idx].RefundSell = av.Views["net_deficit"]
+				mu.Unlock()
+			}
+		})
+		run(func() {
+			if av, err := m.engine.QueryAccount(ctx, "FXRefundTransitBuy", map[string]string{
+				"supplier_currency": vc, "sell_currency": sc, "booking_date": m.bookingDate,
+			}); err == nil {
+				mu.Lock()
+				fxPairs[idx].RefundBuy = av.Views["net_pool"]
+				mu.Unlock()
+			}
+		})
 	}
 
 	// 7. Query exceptions & durable schedules.
@@ -1304,7 +1408,7 @@ func (m *Marketplace) Snapshot(ctx context.Context) (*MarketplaceState, error) {
 	// Filter FX pairs to only active or settled ones (keeps UI crisp).
 	var activeFX []FXPairState
 	for _, fp := range fxPairs {
-		if fp.TransitSell != 0 || fp.TransitBuy != 0 || fp.RealizedGain != 0 {
+		if fp.TransitSell != 0 || fp.TransitBuy != 0 || fp.RefundSell != 0 || fp.RefundBuy != 0 || fp.RealizedGain != 0 {
 			activeFX = append(activeFX, fp)
 		}
 	}

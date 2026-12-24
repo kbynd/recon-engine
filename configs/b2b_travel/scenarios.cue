@@ -404,4 +404,165 @@ scenarios: {
 			},
 		]
 	}
+
+	// 5. Post-FX, Post-Supplier-Settlement, and Post-Commission-Payout Cancellation routes to clawbacks & FXRefundTransit cleanly
+	post_settlement_and_post_commission_cancellation: {
+		description: "Cancelling a cross-FX booking after FX settlement, supplier wire, and agent commission payout records SupplierReceivable, AgentCommissionClawback, and FXRefundTransit pools"
+		steps: [
+			{
+				flow:     "AllotmentLoaded"
+				event_id: 5001
+				payload: {
+					supplier_id:   "sup-marriott"
+					hotel_code:    "MAR-PAR"
+					room_type:     "DELUXE"
+					business_date: "2026-12-30"
+					rooms:         4
+					contract_id:   "CTR-MAR-2026"
+				}
+			},
+			{
+				flow:     "AgentWalletFunded"
+				event_id: 5002
+				payload: {
+					agent_id:     "agt-thomascook"
+					legal_market: "GB"
+					amount:       500000
+					funding_ref:  "FPS-TC-02"
+				}
+			},
+			{
+				flow:     "InventoryHeld"
+				event_id: 5003
+				payload: {
+					booking_ref:   "BKG-TC-POST"
+					agent_id:      "agt-thomascook"
+					supplier_id:   "sup-marriott"
+					hotel_code:    "MAR-PAR"
+					room_type:     "DELUXE"
+					business_date: "2026-12-30"
+					room_count:    2
+				}
+			},
+			{
+				flow:     "InventoryConfirmed"
+				event_id: 5004
+				payload: {
+					rows: [{ correlated_event_id: 5003 }]
+				}
+			},
+			{
+				flow:     "BookingPaid"
+				event_id: 5005
+				payload: {
+					booking_ref:         "BKG-TC-POST"
+					agent_id:            "agt-thomascook"
+					supplier_id:         "sup-marriott"
+					legal_market:        "GB"
+					supplier_currency:   "EUR"
+					payment_mode:        "wallet"
+					correlated_event_id: 5003
+					gross_charged:       24400
+					supplier_cost:       20000
+					supplier_cost_sell:  17500
+					agent_commission:    2500
+					platform_markup:     3500
+					tax_amount:          900
+					booking_date:        "2026-12-24"
+				}
+			},
+			{
+				flow:     "FXSettled"
+				event_id: 5006
+				payload: {
+					sell_currency:      "GBP"
+					supplier_currency:  "EUR"
+					fx_date:            "2026-12-24"
+					booked_sell_amount: 17500
+					actual_sell_amount: 17500
+					buy_amount:         20000
+				}
+			},
+			{
+				flow:     "SupplierSettlementRun"
+				event_id: 5007
+				payload: {
+					supplier_id:       "sup-marriott"
+					contract_id:       "CTR-MAR-2026"
+					period_ref:        "2026-12-W4"
+					supplier_currency: "EUR"
+					rows: [{ correlated_event_id: 5005, amount: 20000, booking_date: "2026-12-24" }]
+				}
+			},
+			{
+				flow:     "AgentCommissionPaid"
+				event_id: 5008
+				payload: {
+					agent_id:     "agt-thomascook"
+					legal_market: "GB"
+					amount:       2500
+					payout_ref:   "COMM-TC-01"
+				}
+			},
+			{
+				flow:     "BookingCancelled"
+				event_id: 5009
+				payload: {
+					booking_ref:              "BKG-TC-POST"
+					agent_id:                 "agt-thomascook"
+					supplier_id:              "sup-marriott"
+					hotel_code:               "MAR-PAR"
+					room_type:                "DELUXE"
+					business_date:            "2026-12-30"
+					rooms:                    2
+					legal_market:             "GB"
+					supplier_currency:        "EUR"
+					payment_mode:             "wallet"
+					correlated_event_id:      5003
+					gross_refunded:           24400
+					supplier_refund:          20000
+					supplier_refund_sell:     17500
+					commission_reversal:      2500
+					markup_reversal:          3500
+					tax_reversal:             900
+					post_supplier_settlement: true
+					post_fx_settlement:       true
+					post_commission_payout:   true
+					booking_date:             "2026-12-24"
+				}
+			},
+		]
+		assert_accounts: [
+			{
+				account: "SupplierReceivable"
+				params: { supplier_id: "sup-marriott", supplier_currency: "EUR" }
+				views: { owed_by_supplier: 20000 }
+			},
+			{
+				account: "AgentCommissionClawback"
+				params: { agent_id: "agt-thomascook", legal_market: "GB", sell_currency: "GBP" }
+				views: { owed_by_agent: 2500 }
+			},
+			{
+				account: "FXRefundTransitSell"
+				params: { sell_currency: "GBP", supplier_currency: "EUR", booking_date: "2026-12-24" }
+				views: { net_deficit: 17500 }
+			},
+			{
+				account: "FXRefundTransitBuy"
+				params: { supplier_currency: "EUR", sell_currency: "GBP", booking_date: "2026-12-24" }
+				views: { net_pool: 20000 }
+			},
+			{
+				account: "AgentWallet"
+				params: { agent_id: "agt-thomascook", legal_market: "GB", sell_currency: "GBP" }
+				views: { available_balance: 500000 }
+			},
+			{
+				account: "PaymentGatewayMirror"
+				params: { legal_market: "GB", sell_currency: "GBP" }
+				views: { net_balance: 0 }
+			},
+		]
+	}
 }

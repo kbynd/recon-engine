@@ -110,6 +110,18 @@ accounts: {
 		}
 	}
 
+	AgentCommissionClawback: {
+		code:        221
+		prefix:      "agent_commission_clawback"
+		ledger_from: "sell_currency"
+		key:         ["agent_id", "legal_market"]
+		flags:       ["credits_must_not_exceed_debits"]
+		description: "Commission debit notes owed BY a travel agent after post-payout booking cancellations; offset against future payouts"
+		views: {
+			owed_by_agent: "debits_posted - credits_posted"
+		}
+	}
+
 	PlatformRevenue: {
 		code:        400
 		prefix:      "platform_revenue"
@@ -183,6 +195,18 @@ accounts: {
 		}
 	}
 
+	SupplierReceivable: {
+		code:        301
+		prefix:      "supplier_receivable"
+		ledger_from: "supplier_currency"
+		key:         ["supplier_id", "supplier_currency"]
+		flags:       ["credits_must_not_exceed_debits"]
+		description: "Clawbacks / debit notes owed BY a supplier after post-settlement booking cancellations; offset against future wires"
+		views: {
+			owed_by_supplier: "debits_posted - credits_posted"
+		}
+	}
+
 	SettlementClearing: {
 		code:        600
 		prefix:      "settlement_clearing"
@@ -239,6 +263,30 @@ accounts: {
 		description: "Realized FX gain (credits) or loss (debits) when treasury settles cross-currency transit"
 		views: {
 			net_gain: "credits_posted - debits_posted"
+		}
+	}
+
+	FXRefundTransitSell: {
+		code:        713
+		prefix:      "fx_refund_transit_sell"
+		ledger_from: "sell_currency"
+		key:         ["sell_currency", "supplier_currency", "booking_date"]
+		flags:       ["credits_must_not_exceed_debits"]
+		description: "Post-FX-settlement refund deficit in sell_currency awaiting reverse FX conversion"
+		views: {
+			net_deficit: "debits_posted - credits_posted"
+		}
+	}
+
+	FXRefundTransitBuy: {
+		code:        714
+		prefix:      "fx_refund_transit_buy"
+		ledger_from: "supplier_currency"
+		key:         ["supplier_currency", "sell_currency", "booking_date"]
+		flags:       ["debits_must_not_exceed_credits"]
+		description: "Post-FX-settlement returned supplier_currency pool awaiting reverse FX conversion"
+		views: {
+			net_pool: "credits_posted - debits_posted"
 		}
 	}
 
