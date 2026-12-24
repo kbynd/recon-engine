@@ -32,6 +32,15 @@ ENGINE_ARGS=(
 )
 if [[ "$USE_REAL_TB" == "1" ]]; then
   if [[ -n "${TB_ADDR:-}" ]]; then
+    echo "==> Checking external TigerBeetle at $TB_ADDR..."
+    TB_HOST="${TB_ADDR%:*}"
+    TB_PORT="${TB_ADDR##*:}"
+    if ! nc -z -w 2 "$TB_HOST" "$TB_PORT" 2>/dev/null; then
+      echo "ERROR: TB_ADDR=$TB_ADDR is not reachable (nothing listening on $TB_ADDR)." >&2
+      echo "Hint: Start TigerBeetle on $TB_ADDR, OR run without TB_ADDR to use embedded TigerBeetle automatically:" >&2
+      echo "      TB_ADDR= USE_REAL_TB=1 ./scripts/start_marketplace_demo.sh" >&2
+      exit 1
+    fi
     echo "==> Starting recon-engine with external TigerBeetle ($TB_ADDR) on http://127.0.0.1:$ENGINE_PORT"
     ENGINE_ARGS+=(--tb-addr="$TB_ADDR")
   else

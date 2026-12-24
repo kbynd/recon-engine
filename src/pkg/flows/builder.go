@@ -109,8 +109,24 @@ func (r *TransferRef) Credit(a *AccountRef) *TransferRef {
 	return r
 }
 
-// Amount sets the transfer amount.
-func (r *TransferRef) Amount(n uint64) *TransferRef { r.def.amount = types.ToUint128(n); return r }
+// AmountMax is TigerBeetle's sentinel (2^128 - 1) telling PostPendingTransfer
+// to post the full pending transfer amount. Passing 0 in real TigerBeetle posts
+// zero and releases the pending amount back to available.
+var AmountMax = types.Uint128{
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+}
+
+// Amount sets the transfer amount. For PostPendingTransfer, 0 means "post full
+// pending amount" and is translated to TigerBeetle's AmountMax sentinel.
+func (r *TransferRef) Amount(n uint64) *TransferRef {
+	if r.def.flags.PostPendingTransfer && n == 0 {
+		r.def.amount = AmountMax
+		return r
+	}
+	r.def.amount = types.ToUint128(n)
+	return r
+}
 
 // Code sets the TB transfer code (type discriminant).
 func (r *TransferRef) Code(c uint16) *TransferRef { r.def.code = c; return r }
@@ -203,6 +219,7 @@ func (b *Builder) PostTransfer(legType, pendingLeg string, pendingEventID uint64
 	def := &transferDef{
 		id:        ids.DeriveTransferID(b.eventID, ownCorr, legType),
 		pendingID: ids.DeriveTransferID(pendingEventID, pCorr, pendingLeg),
+		amount:    AmountMax,
 		flags:     types.TransferFlags{PostPendingTransfer: true},
 		ud:        userData(b.eventID, pendingEventID),
 	}

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -91,7 +92,26 @@ func main() {
 		directBackend = sb
 		log.Printf("recon-engine: using shared in-memory TigerBeetle simulator")
 	case *tbAddr != "":
-		tbClient, err := tigerbeetle_go.NewClient(types.ToUint128(0), []string{*tbAddr})
+		addrs := strings.Split(*tbAddr, ",")
+		var dialErr error
+		reachable := false
+		for _, a := range addrs {
+			a = strings.TrimSpace(a)
+			if a == "" {
+				continue
+			}
+			conn, err := net.DialTimeout("tcp", a, 3*time.Second)
+			if err == nil {
+				_ = conn.Close()
+				reachable = true
+				break
+			}
+			dialErr = err
+		}
+		if !reachable {
+			log.Fatalf("TB unreachable at %s: %v (start TigerBeetle there, or omit --tb-addr and use --tb-data for embedded TigerBeetle)", *tbAddr, dialErr)
+		}
+		tbClient, err := tigerbeetle_go.NewClient(types.ToUint128(0), addrs)
 		if err != nil {
 			log.Fatalf("TB connect %s: %v", *tbAddr, err)
 		}

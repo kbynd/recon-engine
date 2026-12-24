@@ -250,7 +250,7 @@ func (s *Simulator) applyChain(chain []types.Transfer) error {
 			}
 			origAmt := u128Lo(pt.tr.Amount)
 			postAmt := u128Lo(tr.Amount)
-			if postAmt == 0 {
+			if tr.Amount == flows.AmountMax {
 				postAmt = origAmt
 			}
 			if postAmt > origAmt {
