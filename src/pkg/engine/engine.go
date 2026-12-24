@@ -911,6 +911,36 @@ func (e *Engine) EvaluatePostChecks(res *BuildResult, balances map[string][]map[
 	return nil
 }
 
+// ProofAccounts returns the sorted list of account names referenced by all
+// proofs matching scope ("all" or a specific scope), or nil if any proof
+// dynamically inspects all accounts (requiring a full scan).
+func (e *Engine) ProofAccounts(scope string) []string {
+	needed := make(map[string]struct{})
+	for _, cp := range e.proofs {
+		if scope != "all" && cp.def.Scope != scope {
+			continue
+		}
+		for _, a := range cp.def.Assertions {
+			matchedAny := false
+			for accName := range e.spec.Accounts {
+				if strings.Contains(a.Expr, "'"+accName+"'") || strings.Contains(a.Expr, `"`+accName+`"`) {
+					needed[accName] = struct{}{}
+					matchedAny = true
+				}
+			}
+			if !matchedAny && strings.Contains(a.Expr, "accounts") {
+				return nil
+			}
+		}
+	}
+	out := make([]string, 0, len(needed))
+	for name := range needed {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // EvaluateProof evaluates a named ProofDef against the supplied account balance
 // snapshots (map[AccountName][]map[fieldOrView]int64).
 func (e *Engine) EvaluateProof(proofName string, balances map[string][]map[string]int64) (*ProofResult, error) {

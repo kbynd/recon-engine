@@ -1,23 +1,10 @@
 {
-  "__inputs": [
-    {
-      "name": "DS_PROMETHEUS",
-      "label": "Prometheus",
-      "description": "",
-      "type": "datasource",
-      "pluginId": "prometheus",
-      "pluginName": "Prometheus"
-    }
-  ],
-  "__requires": [
-    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0" },
-    { "type": "datasource", "id": "prometheus", "name": "Prometheus", "version": "1.0.0" },
-    { "type": "panel", "id": "timeseries", "name": "Time series", "version": "" },
-    { "type": "panel", "id": "stat", "name": "Stat", "version": "" }
-  ],
-  "description": "Recon Engine — Multi-Tenant Business Commands, TigerBeetle Micro-Batcher, Proofs & Runtime Health",
+  "description": "Recon Engine — Multi-Tenant Business Commands, TigerBeetle Micro-Batcher, Proofs & Soak Health",
   "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5s",
   "schemaVersion": 39,
+  "time": { "from": "now-15m", "to": "now" },
   "title": "Recon Engine (Multi-Tenant Ledger)",
   "uid": "recon-engine-beta",
   "panels": [
@@ -26,67 +13,92 @@
       "id": 1,
       "title": "Active Tenants",
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "recon_tenants_active", "refId": "A" }]
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "recon_tenants_active", "refId": "A" }]
     },
     {
       "type": "stat",
       "id": 2,
-      "title": "Peak TB Batch Transfers",
-      "gridPos": { "h": 4, "w": 5, "x": 4, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "recon_tb_max_batch_transfers", "refId": "A" }]
+      "title": "Total Commands",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(recon_commands_total) or vector(0)", "refId": "A" }]
     },
     {
       "type": "stat",
       "id": 3,
-      "title": "Avg TB Flush (ms)",
-      "gridPos": { "h": 4, "w": 5, "x": 9, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "recon_tb_avg_flush_seconds * 1000", "refId": "A" }]
+      "title": "Total TB Transfers",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(recon_command_transfers_total) or vector(0)", "refId": "A" }]
     },
     {
       "type": "stat",
       "id": 4,
-      "title": "Account Cache Hit Ratio",
-      "gridPos": { "h": 4, "w": 5, "x": 14, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "sum(recon_account_cache_hits_total) / clamp_min(sum(recon_account_cache_hits_total) + sum(recon_account_cache_misses_total), 1)", "refId": "A" }]
+      "title": "Avg TB Flush (ms)",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "recon_tb_avg_flush_seconds * 1000", "refId": "A" }]
     },
     {
       "type": "stat",
       "id": 5,
+      "title": "Account Cache Hit Ratio",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(recon_account_cache_hits_total) / clamp_min(sum(recon_account_cache_hits_total) + sum(recon_account_cache_misses_total), 1)", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "id": 6,
       "title": "Failed Blocking Proofs",
-      "gridPos": { "h": 4, "w": 5, "x": 19, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "sum(recon_proof_runs_total{passed=\"false\"}) or vector(0)", "refId": "A" }]
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum(recon_proof_runs_total{passed=\"false\"}) or vector(0)", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "id": 10,
       "title": "Business Commands/sec by Tenant & Command",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "sum by (tenant, command) (rate(recon_commands_total[1m]))", "legendFormat": "{{tenant}} / {{command}}", "refId": "A" }]
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum by (tenant, command) (rate(recon_commands_total[1m]))", "legendFormat": "{{tenant}} / {{command}}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "id": 11,
       "title": "TigerBeetle Transfers/sec Committed",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "sum by (tenant) (rate(recon_command_transfers_total[1m]))", "legendFormat": "{{tenant}}", "refId": "A" }]
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum by (tenant) (rate(recon_command_transfers_total[1m]))", "legendFormat": "{{tenant}}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "id": 12,
-      "title": "HTTP Latency p50 / p95 / p99 (s)",
+      "title": "Command vs. Reconcile Latency (s)",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
       "targets": [
-        { "expr": "histogram_quantile(0.50, sum by (le) (rate(recon_http_request_duration_seconds_bucket[1m])))", "legendFormat": "p50", "refId": "A" },
-        { "expr": "histogram_quantile(0.95, sum by (le) (rate(recon_http_request_duration_seconds_bucket[1m])))", "legendFormat": "p95", "refId": "B" },
-        { "expr": "histogram_quantile(0.99, sum by (le) (rate(recon_http_request_duration_seconds_bucket[1m])))", "legendFormat": "p99", "refId": "C" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.50, sum by (le) (rate(recon_http_request_duration_seconds_bucket{handler=~\".*/commands/.*\"}[1m])))", "legendFormat": "commands p50", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum by (le) (rate(recon_http_request_duration_seconds_bucket{handler=~\".*/commands/.*\"}[1m])))", "legendFormat": "commands p95", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.99, sum by (le) (rate(recon_http_request_duration_seconds_bucket{handler=~\".*/commands/.*\"}[1m])))", "legendFormat": "commands p99", "refId": "C" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "histogram_quantile(0.95, sum by (le) (rate(recon_http_request_duration_seconds_bucket{handler=~\".*/reconcile.*\"}[1m])))", "legendFormat": "reconcile p95", "refId": "D" }
       ]
     },
     {
@@ -94,18 +106,31 @@
       "id": 13,
       "title": "Command Outcomes (ok / idempotent / conflict / errors)",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "targets": [{ "expr": "sum by (outcome) (rate(recon_commands_total[1m]))", "legendFormat": "{{outcome}}", "refId": "A" }]
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum by (outcome) (rate(recon_commands_total[1m]))", "legendFormat": "{{outcome}}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "id": 14,
-      "title": "Go Runtime — Goroutines & Heap Inuse",
-      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 20 },
-      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "title": "TB Micro-Batcher: Write Batches/sec & Avg Transfers/Batch",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "go_goroutines", "legendFormat": "goroutines", "refId": "A" },
-        { "expr": "go_memstats_heap_inuse_bytes / 1048576", "legendFormat": "heap_inuse_MiB", "refId": "B" }
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "rate(recon_tb_write_batches_total[1m])", "legendFormat": "write_batches/s", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "recon_tb_avg_batch_transfers", "legendFormat": "avg_transfers_per_batch", "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "recon_tb_max_batch_transfers", "legendFormat": "peak_transfers_per_batch", "refId": "C" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 15,
+      "title": "Soak Health — Go Goroutines & Heap Inuse (MiB)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "go_goroutines", "legendFormat": "goroutines", "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "go_memstats_heap_inuse_bytes / 1048576", "legendFormat": "heap_inuse_MiB", "refId": "B" }
       ]
     }
   ]

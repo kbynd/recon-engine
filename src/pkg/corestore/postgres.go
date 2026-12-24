@@ -111,9 +111,24 @@ func (s *PostgresStore) UpsertAccountMap(ctx context.Context, metas []flows.Acco
 }
 
 func (s *PostgresStore) ListAccountMap(ctx context.Context) ([]flows.AccountMeta, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT tb_account_id, account_name, account_type, ledger, key_parts
-		FROM tb_account_map WHERE tenant_id = $1`, s.tenantID)
+	return s.ListAccountMapByNames(ctx, nil)
+}
+
+// ListAccountMapByNames fetches only tb_account_map rows matching accountNames
+// (or all rows when accountNames is empty), avoiding full scans of high-cardinality
+// per-booking accounts during reconciliation proofs.
+func (s *PostgresStore) ListAccountMapByNames(ctx context.Context, accountNames []string) ([]flows.AccountMeta, error) {
+	var rows pgx.Rows
+	var err error
+	if len(accountNames) == 0 {
+		rows, err = s.pool.Query(ctx, `
+			SELECT tb_account_id, account_name, account_type, ledger, key_parts
+			FROM tb_account_map WHERE tenant_id = $1`, s.tenantID)
+	} else {
+		rows, err = s.pool.Query(ctx, `
+			SELECT tb_account_id, account_name, account_type, ledger, key_parts
+			FROM tb_account_map WHERE tenant_id = $1 AND account_name = ANY($2)`, s.tenantID, accountNames)
+	}
 	if err != nil {
 		return nil, err
 	}

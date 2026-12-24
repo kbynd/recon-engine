@@ -69,6 +69,31 @@ func (m *MemoryStore) ListAccountMap(_ context.Context) ([]flows.AccountMeta, er
 	return out, nil
 }
 
+// ListAccountMapByNames returns only account map entries matching accountNames
+// (or all entries if accountNames is empty).
+func (m *MemoryStore) ListAccountMapByNames(_ context.Context, accountNames []string) ([]flows.AccountMeta, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(accountNames) == 0 {
+		out := make([]flows.AccountMeta, 0, len(m.accountMap))
+		for _, meta := range m.accountMap {
+			out = append(out, meta)
+		}
+		return out, nil
+	}
+	want := make(map[string]struct{}, len(accountNames))
+	for _, n := range accountNames {
+		want[n] = struct{}{}
+	}
+	var out []flows.AccountMeta
+	for _, meta := range m.accountMap {
+		if _, ok := want[meta.Name]; ok {
+			out = append(out, meta)
+		}
+	}
+	return out, nil
+}
+
 func (m *MemoryStore) GetLedgerEvent(_ context.Context, eventID uint64) (*LedgerEvent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -107,7 +107,12 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      PROMETHEUS_URL: http://prometheus:9090
+      GRAFANA_DASHBOARDS_DIR: /var/lib/grafana/dashboards
     volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
       - ../grafana/dashboard.json:/var/lib/grafana/dashboards/recon-engine.json:ro
     ports:
       - "3001:3000"

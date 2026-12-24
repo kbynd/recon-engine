@@ -57,6 +57,7 @@ type driver interface {
 
 func main() {
 	target       := flag.String("target", "", "recon-engine HTTP base URL (e.g. http://127.0.0.1:8080); empty = in-process sim+batcher")
+	apiKey       := flag.String("api-key", os.Getenv("RECON_API_KEY"), "optional Bearer API key / admin key for authenticated HTTP targets")
 	configDir    := flag.String("config", "../configs/travel", "CUE config directory (used in in-process mode)")
 	tenantsFlag  := flag.String("tenants", "travel-in,travel-eu", "comma-separated tenant IDs to load test")
 	workers      := flag.Int("workers", 64, "concurrent worker goroutines")
@@ -93,7 +94,7 @@ func main() {
 	var drv driver
 	var err error
 	if *target != "" {
-		drv = newHTTPDriver(strings.TrimRight(*target, "/"), *workers)
+		drv = newHTTPDriver(strings.TrimRight(*target, "/"), *apiKey, *workers)
 		fmt.Printf("recon-load: HTTP mode -> %s | tenants=%v | workers=%d | profile=%s\n", *target, tenantIDs, *workers, *profile)
 	} else {
 		drv, err = newInProcessDriver(ctx, *configDir, tenantIDs, *tbBatch, *tbBatchMax, *tbBatchWin)
@@ -491,10 +492,11 @@ func printReport(profile string, dur time.Duration, samples []cmdSample) (errCou
 
 type httpDriver struct {
 	baseURL string
+	apiKey  string
 	client  *http.Client
 }
 
-func newHTTPDriver(baseURL string, workers int) *httpDriver {
+func newHTTPDriver(baseURL, apiKey string, workers int) *httpDriver {
 	tr := &http.Transport{
 		MaxIdleConns:        workers * 2,
 		MaxIdleConnsPerHost: workers * 2,
@@ -502,6 +504,7 @@ func newHTTPDriver(baseURL string, workers int) *httpDriver {
 	}
 	return &httpDriver{
 		baseURL: baseURL,
+		apiKey:  strings.TrimSpace(apiKey),
 		client:  &http.Client{Transport: tr, Timeout: 30 * time.Second},
 	}
 }
@@ -521,6 +524,9 @@ func (d *httpDriver) Execute(ctx context.Context, tenantID, command string, even
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Event-Id", strconv.FormatUint(eventID, 10))
+	if d.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+d.apiKey)
+	}
 
 	resp, err := d.client.Do(req)
 	if err != nil {
@@ -549,6 +555,9 @@ func (d *httpDriver) Reconcile(ctx context.Context, tenantID string) (bool, stri
 		return false, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if d.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+d.apiKey)
+	}
 	resp, err := d.client.Do(req)
 	if err != nil {
 		return false, "", err
@@ -748,7 +757,7 @@ func runNATSBurst(ctx context.Context, natsURL, subject, stream, consumer, targe
 			fmt.Printf("  Drained & committed %d events (%d TB transfers) end-to-end in %s (%.0f cmds/sec | %.0f TB transfers/sec)\n",
 				count, count*5, totalDur.Round(time.Millisecond),
 				float64(count)/totalDur.Seconds(), float64(count*5)/totalDur.Seconds())
-			drv := newHTTPDriver(targetURL, 4)
+			drv := newHTTPDriver(targetURL, "", 4)
 			defer drv.Close()
 			ok, details, rErr := drv.Reconcile(ctx, tenantID)
 			if rErr != nil || !ok {

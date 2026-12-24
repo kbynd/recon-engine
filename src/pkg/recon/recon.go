@@ -82,16 +82,62 @@ func (r *Runner) RunSession(ctx context.Context, req SessionRequest) (*SessionOu
 		return nil, fmt.Errorf("recon: create session: %w", err)
 	}
 
-	// 1. Load every registered account from tb_account_map (I1) and fetch live TB balances.
-	metas, err := repo.ListAccountMap(ctx)
+	// 1. Load ONLY the account types referenced by scoped proofs (avoiding scanning
+	// high-cardinality per-booking accounts like CustomerCollected), plus any
+	// specific accounts requested by external P1 records.
+	type filteredAccountStore interface {
+		ListAccountMapByNames(ctx context.Context, names []string) ([]flows.AccountMeta, error)
+	}
+	proofAccNames := eng.ProofAccounts(req.Scope)
+	var metas []flows.AccountMeta
+	if proofAccNames == nil {
+		metas, err = repo.ListAccountMap(ctx)
+	} else if len(proofAccNames) > 0 {
+		if fs, ok := repo.(filteredAccountStore); ok {
+			metas, err = fs.ListAccountMapByNames(ctx, proofAccNames)
+		} else {
+			all, lErr := repo.ListAccountMap(ctx)
+			err = lErr
+			if err == nil {
+				want := make(map[string]struct{}, len(proofAccNames))
+				for _, n := range proofAccNames {
+					want[n] = struct{}{}
+				}
+				for _, m := range all {
+					if _, ok := want[m.Name]; ok {
+						metas = append(metas, m)
+					}
+				}
+			}
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("recon: list tb_account_map: %w", err)
 	}
-	ids := make([]types.Uint128, 0, len(metas))
-	metaByID := make(map[[16]byte]flows.AccountMeta, len(metas))
+
+	ids := make([]types.Uint128, 0, len(metas)+len(req.Records))
+	metaByID := make(map[[16]byte]flows.AccountMeta, len(metas)+len(req.Records))
 	for _, m := range metas {
-		ids = append(ids, m.ID)
-		metaByID[m.ID.Bytes()] = m
+		k := m.ID.Bytes()
+		if _, seen := metaByID[k]; !seen {
+			ids = append(ids, m.ID)
+			metaByID[k] = m
+		}
+	}
+	// Ensure every external P1 record's target TB account is also fetched even if
+	// its account type wasn't referenced by a proof.
+	extMetas := make([]flows.AccountMeta, len(req.Records))
+	for i, rec := range req.Records {
+		meta, dErr := eng.DeriveAccount(rec.Account, rec.Params)
+		if dErr != nil {
+			return nil, fmt.Errorf("recon: external record %s: %w", rec.Account, dErr)
+		}
+		extMetas[i] = meta
+		k := meta.ID.Bytes()
+		if _, seen := metaByID[k]; !seen {
+			ids = append(ids, meta.ID)
+			metaByID[k] = meta
+		}
 	}
 
 	accs, err := r.exec.Backend().LookupAccounts(ids)
@@ -118,11 +164,8 @@ func (r *Runner) RunSession(ctx context.Context, req SessionRequest) (*SessionOu
 	// 2. P1: Compare external records against live TB views.
 	matched := 0
 	var createdExceptions []corestore.ReconciliationException
-	for _, rec := range req.Records {
-		meta, err := eng.DeriveAccount(rec.Account, rec.Params)
-		if err != nil {
-			return nil, fmt.Errorf("recon: external record %s: %w", rec.Account, err)
-		}
+	for i, rec := range req.Records {
+		meta := extMetas[i]
 		tbAcc := accByID[meta.ID.Bytes()] // zero Account if not yet created
 		actual, err := eng.EvaluateViews(rec.Account, tbAcc)
 		if err != nil {

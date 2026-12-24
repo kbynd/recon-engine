@@ -52,21 +52,30 @@ func StartAddr(dir string) (tigerbeetle_go.Client, string, func()) {
 
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	cmd := exec.Command(bin, "start", "--addresses="+addr, "--cache-grid=256MiB", dataFile)
+	var tbErr bytes.Buffer
+	cmd.Stderr = &tbErr
 	if err := cmd.Start(); err != nil {
 		log.Fatalf("tbserver: start failed: %v", err)
 	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
 
-	client := waitReady(addr, 15*time.Second)
+	client := waitReady(addr, 15*time.Second, exited, &tbErr)
 	return client, addr, func() {
 		client.Close()
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		<-exited
 	}
 }
 
-func waitReady(addr string, timeout time.Duration) tigerbeetle_go.Client {
+func waitReady(addr string, timeout time.Duration, exited <-chan error, stderr *bytes.Buffer) tigerbeetle_go.Client {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		select {
+		case err := <-exited:
+			log.Fatalf("tbserver: tigerbeetle exited early (%v):\n%s", err, stderr.String())
+		default:
+		}
 		c, err := tigerbeetle_go.NewClient(types.ToUint128(0), []string{addr})
 		if err != nil {
 			time.Sleep(50 * time.Millisecond)
@@ -79,7 +88,7 @@ func waitReady(addr string, timeout time.Duration) tigerbeetle_go.Client {
 		}
 		return c
 	}
-	log.Fatalf("tbserver: not ready at %s after %v", addr, timeout)
+	log.Fatalf("tbserver: not ready at %s after %v\n%s", addr, timeout, stderr.String())
 	panic("unreachable")
 }
 
