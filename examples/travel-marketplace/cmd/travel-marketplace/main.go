@@ -24,11 +24,14 @@ func main() {
 
 	client := marketplace.NewEngineClient(*engineURL, *tenantID, *apiKey)
 
-	// Wait briefly for recon-engine readiness when launched together via script.
+	// Wait for recon-engine readiness (first-time TigerBeetle datafile formatting can take 15-45s).
 	var err error
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 180; i++ {
 		if err = client.HealthCheck(context.Background()); err == nil {
 			break
+		}
+		if i > 0 && i%10 == 0 {
+			log.Printf("travel-marketplace: waiting for recon-engine at %s (%ds elapsed)...", *engineURL, i/2)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

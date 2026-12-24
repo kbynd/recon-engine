@@ -9,8 +9,8 @@ USE_REAL_TB="${USE_REAL_TB:-0}"
 cleanup() {
   echo ""
   echo "Shutting down marketplace demo..."
-  [[ -n "${MARKET_PID:-}" ]] && kill "$MARKET_PID" 2>/dev/null || true
-  [[ -n "${ENGINE_PID:-}" ]] && kill "$ENGINE_PID" 2>/dev/null || true
+  [[ -n "${MARKET_PID:-}" ]] && kill -TERM "$MARKET_PID" 2>/dev/null || true
+  [[ -n "${ENGINE_PID:-}" ]] && kill -TERM "$ENGINE_PID" 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
@@ -31,8 +31,14 @@ ENGINE_ARGS=(
   --dev-no-auth
 )
 if [[ "$USE_REAL_TB" == "1" ]]; then
-  echo "==> Starting recon-engine with REAL TigerBeetle on http://127.0.0.1:$ENGINE_PORT"
-  ENGINE_ARGS+=(--tb-data-dir="/tmp/tb-marketplace-demo")
+  if [[ -n "${TB_ADDR:-}" ]]; then
+    echo "==> Starting recon-engine with external TigerBeetle ($TB_ADDR) on http://127.0.0.1:$ENGINE_PORT"
+    ENGINE_ARGS+=(--tb-addr="$TB_ADDR")
+  else
+    TB_DATA_DIR="${TB_DATA_DIR:-/tmp/tb-marketplace-demo}"
+    echo "==> Starting recon-engine with REAL embedded TigerBeetle ($TB_DATA_DIR) on http://127.0.0.1:$ENGINE_PORT"
+    ENGINE_ARGS+=(--tb-data="$TB_DATA_DIR")
+  fi
 else
   echo "==> Starting recon-engine (simulator mode) on http://127.0.0.1:$ENGINE_PORT"
   ENGINE_ARGS+=(--sim)
