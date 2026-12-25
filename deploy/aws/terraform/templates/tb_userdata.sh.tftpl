@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Official TigerBeetle HA Node Bootstrap (Amazon Linux 2023, kernel >= 6.1, io_uring + O_DIRECT)
+TB_VERSION="${tb_version}"
+REPLICA_INDEX="${tb_replica_index}"
+REPLICA_COUNT="${tb_replica_count}"
+ADDRESSES="${tb_addresses_csv}"
+CACHE_GRID="${tb_cache_grid}"
+
+dnf install -y unzip e2fsprogs
+
+# 1. Create dedicated tigerbeetle user & data directory
+id -u tigerbeetle >/dev/null 2>&1 || useradd --system --home-dir /var/lib/tigerbeetle --shell /sbin/nologin tigerbeetle
+mkdir -p /var/lib/tigerbeetle
+
+# 2. Detect local NVMe instance store (preferred) and mount with ext4 (O_DIRECT friendly)
+NVME_DEV="$(lsblk -dpno NAME,TYPE,MOUNTPOINT | awk '$2=="disk" && $3=="" && $1 ~ /nvme[1-9]/ {print $1; exit}')"
+if [[ -n "$NVME_DEV" ]]; then
+  if ! blkid "$NVME_DEV" >/dev/null 2>&1; then
+    mkfs.ext4 -F "$NVME_DEV"
+  fi
+  mount -o noatime "$NVME_DEV" /var/lib/tigerbeetle
+  UUID="$(blkid -s UUID -o value "$NVME_DEV")"
+  grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /var/lib/tigerbeetle ext4 defaults,noatime 0 2" >> /etc/fstab
+fi
+chown -R tigerbeetle:tigerbeetle /var/lib/tigerbeetle
+
+# 3. Install pinned TigerBeetle release binary
+curl -fsSL "https://github.com/tigerbeetle/tigerbeetle/releases/download/$${TB_VERSION}/tigerbeetle-x86_64-linux.zip" -o /tmp/tb.zip
+unzip -o /tmp/tb.zip -d /usr/local/bin
+chmod 0755 /usr/local/bin/tigerbeetle
+rm -f /tmp/tb.zip
+
+# 4. Idempotently format replica datafile
+DATAFILE="/var/lib/tigerbeetle/0_$${REPLICA_INDEX}.tigerbeetle"
+if [[ ! -f "$DATAFILE" ]]; then
+  sudo -u tigerbeetle /usr/local/bin/tigerbeetle format \
+    --cluster=0 \
+    --replica="$REPLICA_INDEX" \
+    --replica-count="$REPLICA_COUNT" \
+    "$DATAFILE"
+fi
+
+# 5. Install hardened systemd service (CAP_IPC_LOCK + LimitMEMLOCK=infinity)
+cat >/etc/systemd/system/tigerbeetle.service <<EOF
+[Unit]
+Description=TigerBeetle Replica $${REPLICA_INDEX}/$${REPLICA_COUNT}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tigerbeetle
+Group=tigerbeetle
+ExecStart=/usr/local/bin/tigerbeetle start --addresses=$${ADDRESSES} --cache-grid=$${CACHE_GRID} $${DATAFILE}
+Restart=always
+RestartSec=2
+LimitMEMLOCK=infinity
+LimitNOFILE=65536
+AmbientCapabilities=CAP_IPC_LOCK
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tigerbeetle
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now tigerbeetle.service
