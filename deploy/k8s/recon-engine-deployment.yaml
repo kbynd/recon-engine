@@ -61,7 +61,7 @@ spec:
               app: recon-engine
       containers:
         - name: recon-engine
-          image: ghcr.io/your-org/recon-engine:v1.0.0
+          image: ghcr.io/kbynd/recon-engine:v0.1.0
           imagePullPolicy: IfNotPresent
           args:
             - --listen=0.0.0.0:8080

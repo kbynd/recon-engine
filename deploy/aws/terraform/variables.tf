@@ -59,7 +59,7 @@ variable "tb_ebs_fallback_gb" {
 
 variable "engine_image" {
   type        = string
-  default     = "ghcr.io/your-org/recon-engine:v1.0.0"
+  default     = "ghcr.io/kbynd/recon-engine:v0.1.0"
   description = "Container image URI for recon-engine (ECR or GHCR)"
 }
 
