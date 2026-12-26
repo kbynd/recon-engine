@@ -5,8 +5,10 @@
 .idea/
 .vscode/
 
-# Local agent settings
-.claude/settings.local.json
+# Local agent settings & secrets
+.claude/
+.env
+.env.*
 
 # Build outputs & binaries
 bin/
@@ -14,8 +16,16 @@ src/recon-ctl
 src/recon-engine
 src/recon-load
 adapters/travel/travel-adapter
+examples/travel-marketplace/travel-marketplace
 *.test
 *.out
+
+# Terraform local state & provider cache
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
 
 # Local TigerBeetle / Postgres / NATS runtime data
 *.tigerbeetle

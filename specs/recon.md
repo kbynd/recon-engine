@@ -1,7 +1,7 @@
 # Travel Marketplace Ledger — Requirements Specification
 
 > [!NOTE]
-> **Implementation Status:** This requirements specification has been realized via the declarative **Core Ledger Engine** ([specs/engine.md](file:///Users/kalyan/projects/travel_recon/specs/engine.md)) and the executable Travel Marketplace CUE domain pack in [`configs/travel/`](file:///Users/kalyan/projects/travel_recon/configs/travel/flows.cue) (v2.1.0), with two architectural evolutions:
+> **Implementation Status:** This requirements specification has been realized via the declarative **Core Ledger Engine** ([`specs/engine.md`](engine.md)) and the executable Travel Marketplace CUE domain pack in [`configs/travel/`](../configs/travel/flows.cue) (v2.2.0), with two architectural evolutions:
 > 1. **Two-account inventory isolation** (`VendorAllotment` code 103 + `VendorInventory` code 100) so cancellations never distort contractual allotment.
 > 2. **Legal-market selling currency & cross-currency FX** (`tables.markets` derives `sell_currency` and default tax tier from `legal_market`; cross-currency bookings bridge `sell_currency` and `vendor_currency` atomically via `FXTransitSell`/`FXTransitBuy` + `FXSettled` + `FXGainLoss`, with `PaymentGatewayMirror` clearing to 0 and `CustomerCollected` enforcing `credits_must_not_exceed_debits`).
 

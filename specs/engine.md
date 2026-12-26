@@ -21,7 +21,7 @@ Core Ledger Engine (src/cmd/recon-engine)
 
 ## CUE Meta-Schema (`#LedgerSpec`)
 
-Defined in [src/pkg/spec/schema.cue](file:///Users/kalyan/projects/travel_recon/src/pkg/spec/schema.cue). A domain pack declares:
+Defined in [`src/pkg/spec/schema.cue`](../src/pkg/spec/schema.cue). A domain pack declares:
 
 | Section | Purpose |
 |---|---|
