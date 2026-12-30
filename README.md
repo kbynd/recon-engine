@@ -76,6 +76,8 @@ curl -s "http://127.0.0.1:8080/v1/tenants/starter/accounts/CustomerWallet?custom
 
 Open the embedded **Configurator UI & Command Playground** at **http://127.0.0.1:8080/admin** or inspect the live OpenAPI `3.0.3` spec at **http://127.0.0.1:8080/v1/tenants/starter/openapi.json?version=3.0**.
 
+![Recon Engine /admin Configurator UI](docs/images/recon-engine-admin-ui.jpg)
+
 ---
 
 ## Flagship Showcase: Interactive B2B Travel Marketplace
@@ -91,6 +93,8 @@ USE_REAL_TB=1 ./scripts/start_marketplace_demo.sh
 ```
 
 Open **http://127.0.0.1:8095** (Marketplace UI) and **http://127.0.0.1:8080/admin** (Core Engine Console).
+
+![GlobalBed Exchange — Multi-Agent × Multi-Supplier B2B Travel Marketplace](docs/images/globalbed-marketplace-ui.jpg)
 
 ---
 
@@ -112,6 +116,8 @@ Open **http://127.0.0.1:8095** (Marketplace UI) and **http://127.0.0.1:8080/admi
 - **Performance (Verified on Real TigerBeetle + PostgreSQL):**
   - 1-stage unified `MicroBatcher` (`~1,127 cmds/s` on single local TB node; scales cleanly with 3/6-node NVMe clusters).
   - Selective `ProofAccounts` & `PostCheckAccounts` reconciliation: **`49–65ms`** idle (`~220ms` under soak load) with steady **`42–50 MiB`** Go heap.
+
+![Grafana Soak Dashboard — Command vs. Selective Reconcile Latency, Micro-Batcher & Heap](docs/images/grafana-soak-dashboard.jpg)
 - **Production Rollout, HA & DR Tooling:**
   - `recon-ctl onboard`, `recon-ctl upgrade`, `recon-ctl migrate` (staged idempotent cutover + P1/P2/P4/P5 gate), `recon-ctl dr-replay` (cold DR rebuild from Postgres `ledger_events`), and `recon-ctl openapi`.
   - Ready-to-deploy **[AWS HA Terraform stack](deploy/aws/terraform/README.md)** (3-AZ VPC, 6-node `i4i.large` NVMe TigerBeetle VSR, RDS PostgreSQL Multi-AZ, ECS Fargate `recon-engine`) and **[Kubernetes manifests + 6-node overlay & quiesced backup CronJob](deploy/k8s/overlays/prod-6node/kustomization.yaml)**.
