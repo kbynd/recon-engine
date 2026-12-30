@@ -151,7 +151,7 @@ Open **http://127.0.0.1:8095** (Marketplace UI) and **http://127.0.0.1:8080/admi
 - [Tenant Rollout & Opening-Balance Migration Guide](docs/tenant-rollout.md)
 - [Beta Operations Runbook](docs/beta-runbook.md)
 - [Core Engine Specification](specs/engine.md)
-- [Technical Article Series](docs/articles/)
+- [Technical Article Series](docs/articles/) — start with the published LinkedIn primer: [TigerBeetle: The Balancing Act](https://www.linkedin.com/pulse/tigerbeetle-balancing-act-kalyan-vennelakanti-gyoxf/)
 
 ---
 

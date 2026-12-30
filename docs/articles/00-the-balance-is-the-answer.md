@@ -1,5 +1,7 @@
 # The Balance IS the Answer: Building a Declarative, Multi-Tenant Ledger & Reconciliation Engine on TigerBeetle
 
+> *New to TigerBeetle's accounting model? Start with our precursor primer: [TigerBeetle: The Balancing Act](https://www.linkedin.com/pulse/tigerbeetle-balancing-act-kalyan-vennelakanti-gyoxf/) ([repo copy](00-primer-tigerbeetle-functional-features.md)).*
+
 Every marketplace, OTA, and fintech starts the same way.
 
 On day one, you have a `bookings` table, a `payments` table, and a `payouts` table in PostgreSQL. When finance asks *"how much do we owe Hotel Group X today?"* or *"how many rooms did Agent Y actually confirm?"*, someone writes a `SELECT SUM(...) FROM bookings JOIN payments ... WHERE status = 'CONFIRMED' AND cancelled_at IS NULL`.
