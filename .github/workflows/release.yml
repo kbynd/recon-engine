@@ -19,13 +19,17 @@ jobs:
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
+            allow_failure: false
           - os: ubuntu-24.04-arm
             goos: linux
             goarch: arm64
-          - os: macos-15
+            allow_failure: false
+          - os: macos-latest
             goos: darwin
             goarch: arm64
+            allow_failure: true
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.allow_failure }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
